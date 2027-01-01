@@ -3,7 +3,7 @@
 namespace aluco_window
 
 @derive(Copy, Eq)
-pub enum Page { Skills, Skill, Updates, Problems, Installers }
+pub enum Page { Skills, Skill, Updates, Problems, Installers, Machines }
 
 @derive(Copy, Eq)
 pub enum Filter { All, Updates, Problem, ThirdParty }
@@ -18,12 +18,20 @@ pub struct Flip {
 
 /// What an answer from the command is for.
 @derive(Copy, Eq)
-pub enum For { Status, Check }
+pub enum For { Status, Check, Machines, Compare, Edit }
 
-/// A command to run: `aluco --json <args>`.
+/// A command to run: `aluco --json <args>`, on `machine` when it isn't this one.
 pub struct Ask {
     pub args: Vec<str>
     pub goal: For
+    pub machine: str = ""
+}
+
+/// What a running command will answer.
+@derive(Eq)
+pub struct Running {
+    pub goal: For
+    pub machine: str = ""
 }
 
 pub enum Msg {
@@ -38,7 +46,21 @@ pub enum Msg {
     Lines { id: str }
     Copy { text: str }
     Dismiss
-    Answer { goal: For, text: str, ok: bool }
+    Answer { goal: For, machine: str, text: str, ok: bool }
+    /// Show another machine, or this one for "".
+    Switch { machine: str }
+    /// Compare this machine with another, or stop.
+    Beside { machine: str }
+    TurnRound
+    AskMachines
+    /// Type a name for a machine to add.
+    NewName { text: str }
+    AddMachine
+    /// Ask before setting a machine up, and then do it.
+    SetUp { machine: str }
+    ReallySetUp
+    NotNow
+    OnPurpose { skill: str, keep: bool }
     Tick
     Control
     Close
@@ -50,12 +72,23 @@ pub struct App {
     pub filter: Filter = .All
     pub find: str = ""
     pub status: Option<aluco.Status> = .None
+    /// The machine the pages show, or "" for this one.
+    pub machine: str = ""
+    pub machines: Vec<aluco.MachineRow> = []
+    /// Whether the machines were asked at least once.
+    pub machines_read: bool = false
+    /// The machine being compared with this one, and which way round.
+    pub beside: str = ""
+    pub round: bool = false
+    pub differences: Option<Vec<aluco.Difference>> = .None
+    pub new_name: str = ""
+    pub setting_up: str = ""
     pub flips: Vec<Flip> = []
     /// Problems whose lines are open.
     pub shown_lines: Vec<str> = []
     /// Commands waiting to start, and what the running ones are for.
     pub asks: Vec<Ask> = []
-    pub running: Vec<For> = []
+    pub running: Vec<Running> = []
     /// Something that went wrong, shown until it's dismissed.
     pub trouble: str = ""
     /// The time in unix seconds, for "2 minutes ago".
@@ -71,14 +104,21 @@ pub struct App {
 pub fn App.start(sandbox: str) -> App {
     let a = App { sandbox: sandbox.clone() }
     a.ask(["status"], .Status)
+    a.ask(["machines"], .Machines)
     a
 }
 
-pub fn App.ask(mut a: App, args: Vec<str>, goal: For) { a.asks.push(Ask { args: args.clone(), goal }) }
+/// Leaves a command for the main loop. What it's about decides where it runs: reading goes to the
+/// machine on show, and your list of machines stays here.
+pub fn App.ask(mut a: App, args: Vec<str>, goal: For) {
+    a.asks.push(Ask { args: args.clone(), goal, machine: if goal is .Status || goal is .Check { a.machine.clone() } else { "" } })
+}
 
+/// Whether an answer of this kind is still on its way for what's on show.
 pub fn App.is_busy(a: App, goal: For) -> bool {
-    if a.running.contains(goal) { return true }
-    for x in a.asks { if x.goal == goal { return true } }
+    let machine = if goal is .Status || goal is .Check { a.machine.clone() } else { "" }
+    for x in a.running { if x.goal == goal && x.machine == machine { return true } }
+    for x in a.asks { if x.goal == goal && x.machine == machine { return true } }
     false
 }
 
@@ -99,11 +139,42 @@ pub fn App.update(mut a: App, move msg: Msg) {
         }
         .Copy { text } => a.copied = text
         .Dismiss => a.trouble = ""
-        .Answer { goal, text, ok } => a.answer(goal, text, ok)
+        .Answer { goal, machine, text, ok } => a.answer(goal, machine, text, ok)
+        .Switch { machine } => {
+            if machine == a.machine { a.page = .Skills; return }
+            a.machine = machine
+            a.page = .Skills
+            a.status = .None
+            a.trouble = ""
+            a.flips.clear()
+            a.find = ""
+            a.ask(["status"], .Status)
+        }
+        .Beside { machine } => {
+            a.beside = if a.beside == machine { "" } else { machine }
+            a.round = false
+            a.compare()
+        }
+        .TurnRound => { a.round = !a.round; a.compare() }
+        .AskMachines => if !a.is_busy(.Machines) { a.ask(["machines"], .Machines) }
+        .NewName { text } => a.new_name = text
+        .AddMachine => if a.new_name.trim() != "" { a.ask(["machines", "add", a.new_name.trim()], .Edit) }
+        .SetUp { machine } => a.setting_up = machine
+        .NotNow => a.setting_up = ""
+        .ReallySetUp => if !a.is_busy(.Edit) { a.ask(["machines", "setup", a.setting_up.clone(), "--yes"], .Edit) }
+        .OnPurpose { skill, keep } => a.ask(["compare", a.beside.clone(), if keep { "--keep" } else { "--unkeep" }, skill], .Edit)
         .Tick => {}
         .Control => a.control = true
         .Close => a.quit = true
     }
+}
+
+priv fn App.compare(mut a: App) {
+    a.differences = .None
+    if a.beside == "" { return }
+    let args: Vec<str> = ["compare", a.beside.clone()]
+    if a.round { args.push("--back") }
+    a.ask(args, .Compare)
 }
 
 priv fn App.press(mut a: App, skill: str, agent: str) {
@@ -126,18 +197,29 @@ pub fn App.flipped(a: App, skill: str, agent: str) -> Option<bool> {
     .None
 }
 
-priv fn App.answer(mut a: App, goal: For, text: str, ok: bool) {
-    a.running.retain { g => g != goal }
+priv fn App.answer(mut a: App, goal: For, machine: str, text: str, ok: bool) {
+    a.running.retain { g => !(g.goal == goal && g.machine == machine) }
+    // Someone moved on to another machine while this one was still answering.
+    if (goal is .Status || goal is .Check) && machine != a.machine { return }
     if !ok {
         a.trouble = trouble_in(text)
+        if goal is .Edit { a.setting_up = "" }
         return
     }
-    match goal {
-        .Status | .Check => try {
-            a.status = .Some(std.json.decode<aluco.Status>(text)?)
-            a.trouble = ""
-        } catch { std.json.Bad { .. } => a.trouble = "The aluco command gave an answer this window can't read. Is it from another version?" }
-    }
+    try {
+        match goal {
+            .Status | .Check => a.status = .Some(std.json.decode<aluco.Status>(text)?)
+            .Machines => { a.machines = std.json.decode<Vec<aluco.MachineRow>>(text)?; a.machines_read = true }
+            .Compare => a.differences = .Some(std.json.decode<Vec<aluco.Difference>>(text)?)
+            .Edit => {
+                a.new_name = ""
+                a.setting_up = ""
+                a.ask(["machines"], .Machines)
+                if a.beside != "" { a.compare() }
+            }
+        }
+        a.trouble = ""
+    } catch { std.json.Bad { .. } => a.trouble = "The aluco command gave an answer this window can't read. Is it from another version?" }
 }
 
 /// What the command said went wrong: `{"error": "..."}`, or its own words.

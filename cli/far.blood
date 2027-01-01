@@ -1,0 +1,133 @@
+/// The commands that reach another machine.
+namespace aluco_cli
+
+@derive(std.Json)
+priv struct Fine { priv ok: bool = true, priv message: str = "" }
+
+/// One line on something small that's done.
+pub fn say_done(json: bool, message: str) needs { std.sys.Stdio } {
+    say(if json { "${std.json.encode(Fine { message: message.clone() })}\n" } else { "$message.\n" })
+}
+
+priv fn the_peer(cfg: aluco.Config, name: str) -> aluco.Peer fails { Stop } {
+    cfg.peer(name) ?? { fail Stop { message: "No machine is called $name. Add it with: aluco machines add $name" } }
+}
+
+/// What a machine says now, kept for when it can't be reached. When it can't be, what it said
+/// last, marked as such.
+pub fn far_status(p: aluco.Place, peer: aluco.Peer, args: [str], seconds: u64) -> aluco.Status needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { Stop } {
+    let h = peer.run(p, args, seconds)
+    if h.status() is .Some(st) {
+        aluco.keep_status(p, peer.name, h.out) catch { std.sys.IoError { kind, .. } => fail Stop { message: "What ${peer.name} said couldn't be kept: ${kind.message()}" } }
+        return st.clone()
+    }
+    let why = if h.reach is .Connected { far_trouble(peer, h) } else { h.detail.clone() }
+    let st = aluco.kept_status(p, peer.name) ?? { fail Stop { message: why } }
+    st.kept = true
+    st.trouble = why
+    st
+}
+
+/// What the far command said went wrong.
+priv fn far_trouble(peer: aluco.Peer, h: aluco.Heard) -> str {
+    let said = std.json.Cursor.new(h.out).opt_str("error") catch { std.json.Bad { .. } => .None }
+    match said {
+        .Some(e) => "${peer.name}: $e"
+        .None => if h.detail != "" { "${peer.name}: ${h.detail}" } else { "${peer.name} gave an answer this aluco can't read. Set it up again with: aluco machines setup ${peer.name}" }
+    }
+}
+
+/// Runs this same command on another machine and passes its answer on.
+priv fn far(p: aluco.Place, cfg: aluco.Config, name: str, a: Args) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Stop } {
+    let peer = the_peer(cfg, name)?
+    let json = a.everywhere.json
+    match a.verb {
+        .Status => {
+            let st = far_status(p, peer, ["--json", "status"], 25)?
+            say(if json { "${std.json.encode(st)}\n" } else { "${kept_line(st)}${status_text(st)}" })
+        }
+        .Problems { all } => {
+            let st = far_status(p, peer, ["--json", "status"], 25)?
+            say(if json { "${std.json.encode(st.problems)}\n" } else { "${kept_line(st)}${problems_text(st, all)}" })
+        }
+        .Updates { last } => {
+            let st = if last { far_status(p, peer, ["--json", "status"], 25)? } else { far_status(p, peer, ["--json", "updates"], aluco.WORK_SECONDS)? }
+            say(if json { "${std.json.encode(st)}\n" } else { "${kept_line(st)}${updates_text(st)}" })
+        }
+        .App | .Machines { .. } | .Compare { .. } => fail Stop { message: "That runs on this machine only, so leave out --machine", code: 2 }
+    }
+}
+
+priv fn kept_line(st: aluco.Status) -> str {
+    if st.kept { "${st.trouble}. This is what it had when it was last read.\n\n" } else { "" }
+}
+
+priv fn machines(p: aluco.Place, cfg: aluco.Config, words: Vec<str>, yes: bool, json: bool) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Stop } {
+    let verb = words.get_cloned(0) ?? ""
+    let name = words.get_cloned(1) ?? ""
+    if verb == "" {
+        let here = aluco.build_status(p, cfg, aluco.Scan.read(p), aluco.Checked.read(p), now())
+        let rows = aluco.read_machines(p, cfg, here)
+        say(if json { "${std.json.encode(rows)}\n" } else { machines_text(here, rows, now()) })
+        return
+    }
+    if name == "" { fail Stop { message: "Which machine? For example: aluco machines $verb build-box", code: 2 } }
+    if verb == "add" {
+        let ssh = words.get_cloned(2) ?? name.clone()
+        kept(try aluco.add_machine(p, name, ssh))?
+        say_done(json, "$name is on your list")
+    } else if verb == "remove" {
+        kept(try aluco.remove_machine(p, name))?
+        say_done(json, "$name is off your list. Nothing on it changed")
+    } else if verb == "setup" {
+        let peer = the_peer(cfg, name)?
+        if !yes && !agreed("This copies the aluco command into ~/.local/bin on $name. It needs no password, and nothing else there changes. Go ahead?", json)? { return }
+        let me = std.sys.Process.self_path() catch { std.sys.IoError { .. } => fail Stop { message: "This copy of aluco couldn't be found" } }
+        let v = peer.set_up(p, me) catch { aluco.SetUpError { message } => fail Stop { message } }
+        say_done(json, "aluco $v is on $name")
+    } else { fail Stop { message: "aluco machines takes add, remove or setup, not $verb", code: 2 } }
+}
+
+/// Asks a yes-or-no question on the terminal. Anything but yes is no.
+pub fn agreed(question: str, json: bool) -> bool needs { std.sys.Stdio } fails { Stop } {
+    if json { fail Stop { message: "This needs a yes, so pass --yes once you've read what it does", code: 2 } }
+    say("$question [y/N] ")
+    let from = std.io.StdinLineReader.new(std.io.Options.default())
+    let line = from.next_line() ?? .None
+    let said = match line { .Some(l) => l.trim().lower(), .None => "" }
+    if said == "y" || said == "yes" { return true }
+    say("Nothing changed.\n")
+    false
+}
+
+pub fn machines_text(here: aluco.Status, rows: [aluco.MachineRow], now: i64) -> str {
+    let out: Vec<Vec<str>> = [["MACHINE", "STATE", "SKILLS", "BEHIND", "DIFFERS"]]
+    let behind: u64 = 0
+    for k in here.skills { if is_behind(k.freshness) { behind += 1 } }
+    out.push(["this one", "here", "${here.skills.len()}", "$behind", ""])
+    let notes = ""
+    for r in rows {
+        let known = r.read_at > 0
+        let state = match r.reach { .Connected => "connected", .NeedsSetup => "needs setup", .NeedsUpdate => "needs an update", .SignIn => "needs a sign-in", .Unreachable => "can't reach it" }
+        out.push([r.name.clone(), state, if known { "${r.skills}" } else { "?" }, if known { "${r.behind}" } else { "?" }, if known { "${r.differs}" } else { "?" }])
+        if r.detail != "" { notes.push("${r.name}: ${r.detail}.${if known && !(r.reach is .Connected) { " The numbers are from ${ago(now, r.read_at)}." } else { "" }}\n") }
+        if r.reach is .NeedsSetup || r.reach is .NeedsUpdate { notes.push("  Set it up with: aluco machines setup ${r.name}\n") }
+    }
+    let text = columns(out)
+    if rows.len() == 0 { text.push("\nAdd another machine with: aluco machines add NAME [SSH NAME]\n") }
+    if notes != "" { "$text\n$notes" } else { text }
+}
+
+priv fn ago(now: i64, then: i64) -> str {
+    let s = if now > then { now - then } else { 0 }
+    if s < 120 { "just now" } else if s < 7200 { "${s / 60} minutes ago" } else if s < 172800 { "${s / 3600} hours ago" } else { "${s / 86400} days ago" }
+}
+
+pub fn differences_text(found: [aluco.Difference], name: str, back: bool) -> str {
+    if found.len() == 0 { return "$name has the same skills, set the same way.\n" }
+    let rows: Vec<Vec<str>> = [if back { ["SKILL", name.upper(), "HERE", "TO MATCH"] } else { ["SKILL", "HERE", name.upper(), "TO MATCH"] }]
+    for d in found {
+        rows.push([d.skill.clone(), d.from.clone(), d.to.clone(), if d.on_purpose { "Different on purpose" } else if d.args.len() > 0 { "aluco ${if back { "" } else { "-m $name " }}${std.text.join(d.args, " ")}" } else { d.fix.clone() }])
+    }
+    columns(rows)
+}

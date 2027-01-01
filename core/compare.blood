@@ -1,0 +1,116 @@
+/// What isn't the same on two machines, and what would make the second match the first. Neither
+/// one wins by itself: each difference is a choice.
+namespace aluco
+
+@derive(std.Json)
+pub struct Difference {
+    pub skill: str = ""
+    /// What `from` has, and what `to` has, in a few words.
+    pub from: str = ""
+    pub to: str = ""
+    /// What matching would do on `to`, in words.
+    pub fix: str = ""
+    /// The `aluco` arguments that do it there, or nothing when it can't be done.
+    pub args: Vec<str> = []
+    /// You said these differ on purpose.
+    pub on_purpose: bool = false
+}
+
+/// Everything that differs, skill by skill, with what would make `to` match `from`. `name` is the
+/// other machine's, for the differences you marked as on purpose.
+pub fn compare(from: aluco.Status, to: aluco.Status, cfg: aluco.Config, name: str) -> Vec<aluco.Difference> {
+    let out: Vec<aluco.Difference> = []
+    for k in from.skills {
+        if k.installer is .Omarchy || k.installer is .Plugin { continue }
+        match skill_in(to, k.name) {
+            .None => out.push(absent(k, to))
+            .Some(other) => {
+                if k.print != other.print && k.print != "" && other.print != "" { out.push(changed(k, other)) }
+                for d in switched(from, k, to, other) { out.push(d.clone()) }
+            }
+        }
+    }
+    for k in to.skills {
+        if k.installer is .Omarchy || k.installer is .Plugin { continue }
+        if skill_in(from, k.name).is_none() { out.push(Difference { skill: k.name.clone(), from: "Not installed", to: described(k), fix: "Only there, so there's nothing to copy" }) }
+    }
+    for i in 0..out.len() { if cfg.differs.contains("$name/${out[i].skill}") { out[i].on_purpose = true } }
+    out
+}
+
+priv fn skill_in(st: aluco.Status, name: str) -> Option<aluco.Skill> {
+    for k in st.skills { if k.name == name { return .Some(k.clone()) } }
+    .None
+}
+
+priv fn described(k: aluco.Skill) -> str {
+    match k.installer {
+        .Cli => "Written by ${k.source} ${k.written_by}"
+        .Npx => if k.freshness is .Local { "From a local folder" } else { "From ${k.source}" }
+        _ => "Installed"
+    }
+}
+
+priv fn absent(k: aluco.Skill, to: aluco.Status) -> aluco.Difference {
+    let d = Difference { skill: k.name.clone(), from: described(k), to: "Not installed" }
+    match k.installer {
+        .Cli => {
+            let there = false
+            for c in to.installers.clis { if c.name == k.source && c.path != "" { there = true } }
+            if there { d.fix = "Install it with ${k.source} there"; d.args = ["add", "--cli", k.source.clone()] }
+            else { d.fix = "${k.source} isn't on that machine, and it brings this skill" }
+        }
+        .Npx => if k.freshness is .Local { d.fix = "It came from a folder on this machine, so npx skills can't copy it" } else {
+            d.fix = "Install it from ${k.source}"
+            d.args = ["add", k.source.clone(), k.name.clone()]
+        }
+        _ => d.fix = "Nothing says where it came from, so it can't be installed again"
+    }
+    d
+}
+
+priv fn changed(k: aluco.Skill, other: aluco.Skill) -> aluco.Difference {
+    let d = Difference { skill: k.name.clone(), from: dated(k), to: dated(other) }
+    if other.freshness is .Edited { d.fix = "It was edited there, so an update would replace those edits" }
+    else if k.freshness is .Edited { d.fix = "It was edited on the first machine, and edits aren't copied" }
+    else if k.freshness is .Local || other.freshness is .Local { d.fix = "It came from a local folder, so there's nothing to update from" }
+    else if k.installer != other.installer || k.source != other.source { d.fix = "Each machine has it from a different place" }
+    else if k.installer is .Unknown { d.fix = "Nothing says where it came from, so it can't be updated" }
+    else { d.fix = "Update it there"; d.args = ["update", k.name.clone()] }
+    d
+}
+
+priv fn dated(k: aluco.Skill) -> str {
+    if k.freshness is .Edited { return "Edited" }
+    if k.written_by != "" { return "Written by ${k.written_by}" }
+    if k.installed_at.len() >= 10 { "Updated ${k.installed_at[0..10]}" } else { described(k) }
+}
+
+/// Agents that have it off on one machine and on at the other.
+priv fn switched(from: aluco.Status, k: aluco.Skill, to: aluco.Status, other: aluco.Skill) -> Vec<aluco.Difference> {
+    let out: Vec<aluco.Difference> = []
+    for turn_off in [true, false] {
+        let who: Vec<str> = []
+        let ids: Vec<str> = []
+        for i in 0..k.cells.len() {
+            if i >= other.cells.len() || i >= from.agents.len() || i >= to.agents.len() { continue }
+            if !from.agents[i].installed || !to.agents[i].installed || !other.cells[i].switchable { continue }
+            let a = k.cells[i].start
+            let b = other.cells[i].start
+            if a is .Missing || b is .Missing { continue }
+            if (a is .Off) != (b is .Off) && (a is .Off) == turn_off { who.push(from.agents[i].label.clone()); ids.push(from.agents[i].id.clone()) }
+        }
+        if who.len() == 0 { continue }
+        let args: Vec<str> = [if turn_off { "off" } else { "on" }, k.name.clone()]
+        for id in ids { args.push("--agent"); args.push(id.clone()) }
+        let names = and_list(who)
+        out.push(Difference {
+            skill: k.name.clone()
+            from: if turn_off { "Off in $names" } else { "On in $names" }
+            to: if turn_off { "On in $names" } else { "Off in $names" }
+            fix: if turn_off { "Turn it off in $names there" } else { "Turn it on in $names there" }
+            args
+        })
+    }
+    out
+}

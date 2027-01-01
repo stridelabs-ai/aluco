@@ -1,0 +1,255 @@
+/// Other machines: the same command, run there over SSH. Your SSH config decides how each one is
+/// reached, so anything `ssh NAME` can reach works here, Tailscale names included. Nothing asks
+/// for a password or a sign-in: a machine that wants one says so and is left for you.
+namespace aluco
+
+/// How long to wait for a machine to let us in, and for it to answer.
+priv const CONNECT_SECONDS: u64 = 8
+priv const ANSWER_SECONDS: u64 = 25
+/// Checks and installs on the far side can take a while.
+pub const WORK_SECONDS: u64 = 150
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Reach {
+    Connected
+    /// It let us in, but `aluco` isn't there.
+    NeedsSetup
+    /// Its `aluco` is from another version and can't be read.
+    NeedsUpdate
+    /// It wants a person to sign in first.
+    SignIn
+    Unreachable
+}
+
+/// One machine in the list, with what it had when it was last read.
+@derive(std.Json)
+pub struct MachineRow {
+    pub name: str = ""
+    pub ssh: str = ""
+    pub reach: aluco.Reach = aluco.Reach.Unreachable
+    pub detail: str = ""
+    /// Unix seconds, or 0 for never.
+    pub read_at: i64 = 0
+    pub os: str = ""
+    pub skills: u64 = 0
+    pub behind: u64 = 0
+    pub problems: u64 = 0
+    /// How many skills aren't the same as here.
+    pub differs: u64 = 0
+    pub aluco: str = ""
+}
+
+/// What came back from a machine.
+pub struct Heard {
+    pub reach: aluco.Reach
+    pub detail: str = ""
+    /// What `aluco` printed, when it ran.
+    pub out: str = ""
+    /// `aluco` ran and was happy.
+    pub ok: bool = false
+}
+
+/// A question on its way to a machine.
+pub struct Asking {
+    pub peer: aluco.Peer
+    child: std.sys.IoChild
+    out: std.bytes.Bytes
+    err: std.bytes.Bytes
+}
+
+/// `word` quoted for `sh`, and for the login shells that hand it on, fish included.
+pub fn sh_quote(word: str) -> str { "'${word.replace("'", "'\\''")}'" }
+
+/// The line that runs `aluco` on the far side. A command over SSH can get a short search path, so
+/// it names the folders a login would have added.
+pub fn far_line(args: [str]) -> str {
+    let line = "PATH=\"$$HOME/.local/bin:$$HOME/.local/share/mise/shims:$$HOME/.bun/bin:$$PATH:/usr/local/bin:/usr/bin:/bin:/home/linuxbrew/.linuxbrew/bin\"; export PATH; command -v aluco >/dev/null 2>&1 || exit 127; exec aluco"
+    for a in args { line.push(" "); line.push(sh_quote(a)) }
+    "sh -c ${sh_quote(line)}"
+}
+
+/// The arguments for `ssh`. In a sandbox it reads the throwaway home's SSH config and nothing of
+/// yours, because `ssh` finds your home folder without asking `HOME`.
+pub fn Place.ssh_args(p: aluco.Place, target: str, line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if p.sandbox { out.push("-F"); out.push(std.path.join(p.home, ".ssh/config")) }
+    for o in ["BatchMode=yes", "ConnectTimeout=$CONNECT_SECONDS", "ServerAliveInterval=5", "ServerAliveCountMax=3", "LogLevel=ERROR"] {
+        out.push("-o")
+        out.push(o.clone())
+    }
+    out.push("--")
+    out.push(target.clone())
+    out.push(line.clone())
+    out
+}
+
+priv fn start_ssh(p: aluco.Place, target: str, line: str) -> std.sys.IoChild needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let cmd = std.sys.command(p.which("ssh") ?? "ssh")
+    cmd.args = p.ssh_args(target, line)
+    cmd.env = .Some(p.child_env(p.home))
+    std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+}
+
+/// Starts asking a machine. `listen` hears the answer, so several can be asked at once.
+pub fn Peer.ask(peer: aluco.Peer, p: aluco.Place, args: [str]) -> aluco.Asking needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let child = start_ssh(p, peer.ssh, far_line(args))?
+    child.close_stdin()
+    Asking { peer: peer.clone(), child, out: std.bytes.Bytes.new(), err: std.bytes.Bytes.new() }
+}
+
+/// Waits for the answer until `until`, on the clock `std.time.mono_ns` reads.
+pub fn Asking.listen(move a: aluco.Asking, until: u64) -> aluco.Heard needs { std.sys.Process, std.sys.Clock } {
+    let Asking { peer, child, out, err } = move a
+    let late = false
+    try {
+        while true {
+            let now = std.sys.Clock.now()
+            if now >= until { late = true; break }
+            if child.read_stdout_within(mut out, until - now)? == 0 { break }
+        }
+    } catch { std.sys.IoError { kind, .. } => if kind is .TimedOut || kind is .WouldBlock { late = true } }
+    // What's left unread here only makes the reason shorter.
+    while (child.read_stderr_within(mut err, 20_000_000) ?? 0) > 0 {}
+    let said = std.text.from_utf8_lossy(err.view_of())
+    if late {
+        (move child).abort()
+        return if said.contains("login.tailscale.com") { sign_in(peer) } else { Heard { reach: .Unreachable, detail: "${peer.name} took too long to answer" } }
+    }
+    let code: i64 = match (move child).wait() ?? std.sys.Exit.Unknown { .Code { code } => code.to_i64(), _ => 255 }
+    if code == 255 { return not_reached(peer, said) }
+    if code == 127 { return Heard { reach: .NeedsSetup, detail: "SSH works, but aluco isn't there. Setting it up needs no password" } }
+    Heard { reach: .Connected, out: std.text.from_utf8_lossy(out.view_of()), ok: code == 0, detail: last_line(said) }
+}
+
+priv fn sign_in(peer: aluco.Peer) -> aluco.Heard {
+    Heard { reach: .SignIn, detail: "Tailscale wants a fresh sign-in. Run ssh ${peer.ssh} in a terminal and follow its link" }
+}
+
+/// Why `ssh` itself gave up, in words.
+pub fn not_reached(peer: aluco.Peer, said: str) -> aluco.Heard {
+    let low = said.lower()
+    if low.contains("tailscale") && low.contains("check") { return sign_in(peer) }
+    let detail = if low.contains("could not resolve") || low.contains("name or service not known") { "No machine is called ${peer.ssh}" }
+        else if low.contains("permission denied") { "${peer.ssh} didn't accept your SSH key" }
+        else if low.contains("host key verification failed") { "${peer.ssh} is new to SSH here. Run ssh ${peer.ssh} once in a terminal" }
+        else if low.contains("timed out") { "${peer.name} didn't answer. It may be off or asleep" }
+        else if low.contains("connection refused") { "${peer.name} is on, but doesn't take SSH connections" }
+        else if last_line(said) != "" { last_line(said) }
+        else { "${peer.name} can't be reached" }
+    Heard { reach: .Unreachable, detail }
+}
+
+priv fn last_line(text: str) -> str {
+    let out = ""
+    for l in text.lines() { if l.trim() != "" { out = l.trim() } }
+    out
+}
+
+/// Asks one machine and waits.
+pub fn Peer.run(peer: aluco.Peer, p: aluco.Place, args: [str], seconds: u64) -> aluco.Heard needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let a = try { peer.ask(p, args)? } catch { std.sys.IoError { .. } => return Heard { reach: .Unreachable, detail: "ssh isn't on this machine" } }
+    (move a).listen(std.sys.Clock.now() + seconds * SECOND)
+}
+
+pub fn Config.peer(c: aluco.Config, name: str) -> Option<aluco.Peer> {
+    for m in c.machines { if m.name == name { return .Some(m.clone()) } }
+    .None
+}
+
+priv fn kept_path(p: aluco.Place, name: str) -> str { std.path.join(p.state, "machines/${name.replace("/", "_")}.json") }
+
+/// What a machine said the last time it was read.
+pub fn kept_status(p: aluco.Place, name: str) -> Option<aluco.Status> needs { std.sys.Fs } {
+    let text = read_if_can(kept_path(p, name))
+    if text == "" { return .None }
+    try { Option.Some(std.json.decode<aluco.Status>(text)?) } catch { std.json.Bad { .. } => .None }
+}
+
+pub fn keep_status(p: aluco.Place, name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    make_dirs(std.path.join(p.state, "machines"))?
+    std.sys.Fs.write_atomic(kept_path(p, name), text)?
+}
+
+/// Reads an answer to `status` or `updates`. An older machine still shows what it can.
+pub fn Heard.status(h: aluco.Heard) -> Option<aluco.Status> {
+    if !h.ok { return .None }
+    try { Option.Some(std.json.decode<aluco.Status>(h.out)?) } catch { std.json.Bad { .. } => .None }
+}
+
+/// Asks every machine in your settings at once, and keeps what each one says.
+pub fn read_machines(p: aluco.Place, cfg: aluco.Config, here: aluco.Status) -> Vec<aluco.MachineRow> needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let out: Vec<aluco.MachineRow> = []
+    let asked: Vec<aluco.Asking> = []
+    let until = std.sys.Clock.now() + ANSWER_SECONDS * SECOND
+    for m in cfg.machines {
+        try { asked.push(m.ask(p, ["--json", "status"])?) } catch { std.sys.IoError { .. } => out.push(machine_row(p, cfg, here, m, Heard { reach: .Unreachable, detail: "ssh isn't on this machine" })) }
+    }
+    for a in move asked {
+        let peer = a.peer.clone()
+        out.push(machine_row(p, cfg, here, peer, (move a).listen(until)))
+    }
+    out
+}
+
+priv fn machine_row(p: aluco.Place, cfg: aluco.Config, here: aluco.Status, m: aluco.Peer, h: aluco.Heard) -> aluco.MachineRow needs { std.sys.Fs } {
+    let row = MachineRow { name: m.name.clone(), ssh: m.ssh.clone(), reach: h.reach, detail: h.detail.clone() }
+    let found = h.status()
+    if found.is_some() {
+        keep_status(p, m.name, h.out) catch { std.sys.IoError { .. } => row.detail = "Its answer couldn't be kept" }
+    } else if h.reach is .Connected {
+        row.reach = .NeedsUpdate
+        row.detail = "Its aluco gave an answer this one can't read. Set it up again to match"
+    }
+    let st = match found { .Some(s) => Option.Some(s.clone()), .None => kept_status(p, m.name) }
+    if st is .Some(s) {
+        row.read_at = s.read_at
+        row.os = s.machine.os.clone()
+        row.aluco = s.aluco.clone()
+        row.skills = s.skills.len()
+        for k in s.skills { if k.freshness is .Update || k.freshness is .BehindCli || k.freshness is .CliBehind { row.behind += 1 } }
+        for x in s.problems { if !x.ignored { row.problems += 1 } }
+        for d in compare(here, s, cfg, m.name) { if !d.on_purpose { row.differs += 1 } }
+    }
+    row
+}
+
+/// The line that puts a program sent on standard input in `~/.local/bin`, and says what it is.
+priv const TAKE_IT: str = "set -e; mkdir -p \"$$HOME/.local/bin\"; f=\"$$HOME/.local/bin/.aluco-new\"; cat > \"$$f\"; chmod 755 \"$$f\"; \"$$f\" --version; mv \"$$f\" \"$$HOME/.local/bin/aluco\""
+
+/// Copies this `aluco` to a machine, into its `~/.local/bin`. No password, and nothing else there
+/// changes. Returns the version now there.
+pub fn Peer.set_up(peer: aluco.Peer, p: aluco.Place, program: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { aluco.SetUpError } {
+    let here = p.run(p.home, "uname", ["-m"], 5).out.trim()
+    let there = peer.shell(p, "uname -sm", .None)
+    if !there.ok { fail SetUpError { message: there.detail.clone() } }
+    let kind = there.out.trim()
+    if kind != "Linux $here" {
+        fail SetUpError { message: "${peer.name} is ${kind.replace("Linux ", "")} and this machine is $here, so this copy won't run there. Use the install script on it" }
+    }
+    let bytes = std.sys.Fs.read(program) catch { std.sys.IoError { .. } => fail SetUpError { message: "This copy of aluco couldn't be read" } }
+    let sent = peer.shell(p, TAKE_IT, .Some(bytes))
+    if !sent.ok {
+        let why = if sent.detail.contains("GLIBC") { "its system is older than Ubuntu 24.04" } else { sent.detail.clone() }
+        fail SetUpError { message: "aluco didn't start on ${peer.name}: $why" }
+    }
+    first_version(sent.out)
+}
+
+pub struct SetUpError { pub message: str }
+
+/// Runs one line there, with `input` on its standard input.
+priv fn Peer.shell(peer: aluco.Peer, p: aluco.Place, line: str, input: Option<Vec<u8>>) -> aluco.Heard needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let child = try { start_ssh(p, peer.ssh, "sh -c ${sh_quote(line)}")? } catch { std.sys.IoError { .. } => return Heard { reach: .Unreachable, detail: "ssh isn't on this machine" } }
+    let line_broke = false
+    if input is .Some(b) {
+        let sent = try { child.write_all(b)?; true } catch { std.sys.IoError { .. } => false }
+        // The reason, if there is one, is in what it prints, so this only stops a silent success.
+        if !sent { line_broke = true }
+    }
+    child.close_stdin()
+    let h = (move Asking { peer: peer.clone(), child, out: std.bytes.Bytes.new(), err: std.bytes.Bytes.new() }).listen(std.sys.Clock.now() + 60 * SECOND)
+    if line_broke && h.ok { h.ok = false; h.detail = "the connection broke while copying" }
+    if !h.ok && h.reach is .Connected && h.detail == "" { h.detail = "it stopped without saying why" }
+    h
+}

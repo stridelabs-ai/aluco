@@ -72,6 +72,7 @@ priv fn skill_row(p: aluco.Place, cfg: aluco.Config, s: aluco.Scan, checked: alu
     let k = Skill { name: name.clone(), description: c.header.description.clone(), dir: p.short(c.dir) }
     for r in s.agents { k.cells.push(cell(p, s, r, name)) }
     let tree = Tree.read(c.dir) catch { std.sys.IoError { .. } => Tree {} }
+    if tree.files.len() > 0 { k.print = tree.fingerprint()[0..16].clone() }
     if c.plugin != "" {
         k.installer = .Plugin
         k.source = c.plugin.clone()

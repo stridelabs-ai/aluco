@@ -10,15 +10,14 @@ pub fn skills_page(a: App, mut v: ui.View<Msg>) {
         button(mut v, "check", if a.is_busy(.Check) { "Checking…" } else { "Check for updates" }, .Plain, .Check)
     }
     let .Some(st) = a.status else {
-        para(mut v, "wait", "Reading this machine…", 13.0, DIM)
+        para(mut v, "wait", if a.machine == "" { "Reading this machine…" } else { "Reading ${a.machine}…" }, 13.0, DIM)
         return
     }
     v.row("bar", ui.Box { gap: 12.0, align: .Center }) { mut v =>
         filters(a, st, mut v)
         v.spacer("gap", .Fill, .Fixed(1.0))
         word(mut v, "find-label", "Find", 13.0, ui.FACE_REGULAR, DIM)
-        let box_style = v.style(ui.Style { radius: 6.0, border_w: 1.0, border: .Some(rgb(EDGE)), bg: .Some(rgb(PANEL)), color: .Some(rgb(if a.find == "" { DIM } else { INK })), font: ui.Font.sized(13.0, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 6.0) })
-        v.field("find", "Skill name", a.find, ui.FieldSpec { w: .Fixed(200.0), h: .Fixed(32.0), style: box_style }) { move text => .Find { text } }
+        text_field(mut v, "find", "Skill name", a.find, 200.0) { move text => .Find { text } }
     }
     let frame = framed(mut v)
     let wanted = a.find.trim().lower()

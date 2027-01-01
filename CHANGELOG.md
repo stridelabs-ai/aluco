@@ -7,3 +7,6 @@
   home folder.
 - A window (`aluco app`) with five pages: the grid of skills and agents, one skill, updates,
   problems and installers. It shows what the command says and changes nothing yet.
+- Other Linux machines over SSH: `aluco machines` lists them, sets Aluco up on one without a
+  password, and shows what one had when it can't be reached. `-m NAME` runs a command there, and
+  `aluco compare NAME` says what differs and what would match it. The window has a page for this.
