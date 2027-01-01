@@ -1,0 +1,58 @@
+# The .deb and the Arch package, both made from the tree scripts/package/stage.sh lays out.
+# scripts/package/packages.sh runs this with:
+#   ALUCO_VERSION   X.Y.Z, or X.Y.Z-pre, which sorts before its release
+#   ALUCO_ARCH      amd64 or arm64
+# The tree itself is at build/package-root.
+name: aluco
+arch: ${ALUCO_ARCH}
+version: ${ALUCO_VERSION}
+version_schema: semver
+platform: linux
+section: devel
+priority: optional
+maintainer: Charlie Knudsen <charliek@users.noreply.github.com>
+vendor: Stride Labs
+homepage: https://github.com/stridelabs-ai/aluco
+license: MIT
+description: |
+  See, switch and update the skills your coding agents use.
+  Aluco shows what Claude Code, Codex, agy, Grok Build and craze each load,
+  what's out of date or broken, and changes it after showing you the change,
+  on this machine and your others over SSH.
+
+depends:
+  - libc6 (>= 2.39)
+  - libwayland-client0
+  - libxkbcommon0
+  - libxcb1
+  - libxcb-randr0
+  - libharfbuzz0b
+  - libfontconfig1
+  - libfreetype6
+  # The graphics library loads Vulkan by itself, and the window can't draw without a driver.
+  - libvulkan1
+  - mesa-vulkan-drivers | vulkan-icd
+recommends:
+  - openssh-client
+  - git
+
+overrides:
+  archlinux:
+    depends:
+      - glibc
+      - wayland
+      - libxkbcommon
+      - libxcb
+      - harfbuzz
+      - fontconfig
+      - freetype2
+      - vulkan-icd-loader
+      - vulkan-driver
+    recommends:
+      - openssh
+      - git
+
+contents:
+  - src: ./build/package-root
+    dst: /usr
+    type: tree

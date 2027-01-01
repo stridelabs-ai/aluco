@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Aluco
+Comment=See, switch and update the skills your coding agents use
+Exec=aluco app
+Icon=aluco
+Terminal=false
+Categories=Development;
+Keywords=skills;agents;claude;codex;
+StartupWMClass=aluco

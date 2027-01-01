@@ -1,0 +1,4 @@
+/// This release's version. `scripts/release/update-version.sh` writes it.
+namespace aluco
+
+pub const VERSION: str = "0.1.0"

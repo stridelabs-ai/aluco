@@ -62,3 +62,5 @@ Bad, or surprising:
 - **The graphics driver writes a cache in the home folder.** With `--root`, that goes in the
   throwaway home too.
 - `~/.local/blood/share/skill/std.sig` holds the exact std signatures of the installed release. The source checkout is newer than the release.
+- **`View.vp()` doesn't make a page follow a resize; `View.width()` does.** With `vp()`, a window that
+  a tiling desktop halves keeps its old layout until the next press. Seen in sway.

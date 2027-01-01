@@ -5,7 +5,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     let back = v.style(ui.Style { bg: .Some(rgb(BACK)) })
     v.row("window", ui.Box { style: back, h: .Fill }) { mut v =>
         side(a, mut v)
-        let edge: f32 = if is_narrow(v) { 20.0 } else { 28.0 }
+        let edge: f32 = if is_narrow(mut v) { 20.0 } else { 28.0 }
         let pad = v.style(ui.Style { pad: ui.Insets { left: edge, top: 24.0, right: edge, bottom: 28.0 } })
         v.scroll("page", ui.Box { h: .Fill, gap: 20.0, style: pad }) { mut v =>
             if a.trouble != "" { trouble_line(a, mut v) }
@@ -43,7 +43,7 @@ priv fn kept_line(st: aluco.Status, now: i64, mut v: ui.View<Msg>) {
 
 priv fn side(a: App, mut v: ui.View<Msg>) {
     let st = v.style(ui.Style { pad: ui.Insets.xy(12.0, 20.0) })
-    v.col("side", ui.Box { w: .Fixed(if is_narrow(v) { 180.0 } else { 208.0 }), h: .Fill, gap: 24.0, style: st }) { mut v =>
+    v.col("side", ui.Box { w: .Fixed(if is_narrow(mut v) { 180.0 } else { 208.0 }), h: .Fill, gap: 24.0, style: st }) { mut v =>
         let inset = v.style(ui.Style { pad: ui.Insets.xy(10.0, 0.0) })
         v.col("showing", ui.Box { gap: 2.0, style: inset }) { mut v =>
             word(mut v, "label", "Showing", 12.0, ui.FACE_REGULAR, DIM)

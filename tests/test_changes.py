@@ -306,3 +306,19 @@ def test_changes_on_another_machine(home, server):
 def test_cells_agree_with_their_switches(machine):
     st = machine.status()
     assert cell(st, "other", "codex")["start"] == "auto" and cell(st, "other", "claude")["start"] == "manual"
+
+
+def test_only_reading(machine):
+    """How a test build starts out: everything can be looked at, and nothing changes."""
+    machine.file(".config/aluco/config.toml", "read_only = true\n")
+    before = skills_and_settings(machine)
+    assert "only reads" in machine.run("off", "deploy", "--yes").out
+    assert "only reads" in machine.run("--json", "off", "deploy", "--yes", code=1).json["error"]
+    pre = machine.run("--json", "off", "deploy").json
+    assert pre["read_only"] and pre["edits"]
+    machine.run("--json", "off", "deploy", "--apply", pre["id"], code=1)
+    assert skills_and_settings(machine) == before
+    assert machine.status()["read_only"]
+    machine.run("allow-changes")
+    machine.run("off", "deploy", "--yes")
+    assert machine.start("deploy", "codex") == "off"

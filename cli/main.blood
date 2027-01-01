@@ -117,6 +117,23 @@ priv enum Verb {
         @cli.Command(value_name: "SKILL", help: "Take that mark off again")
         unkeep: Option<str>,
     },
+    @cli.Command(help: "Let Aluco change things on this machine. A test build starts out only reading")
+    AllowChanges {
+        @cli.Command(help: "Go back to only reading")
+        stop: bool,
+    },
+    @cli.Command(help: "Update Aluco itself, when install.sh installed it")
+    SelfUpdate {
+        @cli.Command(value_name: "FILE", help: "An aluco-*.tar.gz to install instead of the newest release")
+        from: Option<str>,
+        @cli.Command(help: "Go back to the version before this one")
+        back: bool,
+    },
+    @cli.Command(help: "Remove Aluco itself, when install.sh installed it. Your skills stay")
+    Uninstall {
+        @cli.Command(short: "y", help: "Don't ask")
+        yes: bool,
+    },
     @cli.Command(help: "Open the window")
     App,
 }
@@ -163,6 +180,17 @@ priv fn run(a: Args) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.S
     if change(p, cfg, peer, a)? { return }
     if peer is .Some(m) { far(p, m, a)?; return }
     match a.verb {
+        .AllowChanges { stop } => {
+            kept(try aluco.set_read_only(p, stop))?
+            say_done(json, if stop { "Aluco only reads here now" } else { "Aluco can make changes here now. It still shows each one first" })
+        }
+        .SelfUpdate { from, back } => {
+            let args: Vec<str> = []
+            if from is .Some(f) { args.push("--from"); args.push(f.clone()) }
+            if back { args.push("--back") }
+            own_script(args)?
+        }
+        .Uninstall { yes } => if yes || agreed("This removes Aluco from your home folder. Your skills and your agents' settings stay. Go ahead?", json)? { own_script(["--uninstall"])? }
         .Ignore { id, undo } => {
             kept(try aluco.config_list(p, "ignore", id, !undo))?
             say_done(json, if undo { "$id is shown again" } else { "$id is hidden. Show it again with: aluco ignore $id --undo" })
@@ -203,6 +231,28 @@ priv fn run(a: Args) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.S
 /// Turns a settings edit that didn't work into something to tell the person.
 priv fn kept(r: std.Result<(), aluco.ConfigError>) fails { Stop } {
     if r is .Err { error } { fail Stop { message: error.message.clone() } }
+}
+
+/// Runs the install script that came with this copy, when that's how it got here.
+priv fn own_script(args: Vec<str>) needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    let me = std.sys.Process.self_path() ?? ""
+    let root = std.path.parent(std.path.parent(me) ?? "") ?? ""
+    let script = std.path.join(root, "share/aluco/install.sh")
+    if !root.contains("/aluco/versions/") || !(std.sys.Fs.exists(script) ?? false) {
+        fail Stop { message: if me.starts_with("/usr/") { "Your package manager installed Aluco, so it updates and removes it too" } else { "install.sh didn't put this copy here. Delete $me to remove it, and copy a newer one over it to update" } }
+    }
+    // Uninstalling deletes the script while it runs, so a copy does the work.
+    let text = read_script(script)?
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", text, "/aluco-itself"]
+    for a in args { cmd.args.push(a.clone()) }
+    let how = std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, ..std.sys.SpawnOptions.piped() }
+    let child = try { std.sys.spawn_io(cmd, how)? } catch { std.sys.IoError { kind, .. } => fail Stop { message: "The install script couldn't start: ${kind.message()}" } }
+    match (move child).wait() ?? std.sys.Exit.Unknown { .Code { code: 0 } => {}, _ => fail Stop { message: "" } }
+}
+
+priv fn read_script(path: str) -> str needs { std.sys.Fs } fails { Stop } {
+    std.text.from_utf8_lossy((std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail Stop { message: "The install script couldn't be read" } }).view_of())
 }
 
 /// Starts the window on its own and comes straight back. The window asks the desktop for a title

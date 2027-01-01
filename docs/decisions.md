@@ -19,3 +19,7 @@ Choices made while building the first version, why, and how to go back on each.
 | **An update runs in an empty home folder first**, and the real run has to write the same files | The preview shows the real text, which tells every agent what to do. If the source moved in between, the old copy comes back | Drop the comparison in `Change.act` |
 | **Undo puts saved copies back**, and keeps any edit you made to a settings file since | It works the same for every installer. Copies stay 30 days in `~/.local/state/aluco/changes` | `KEEP_DAYS` in `core/history.blood` |
 | **An edited skill is never updated unless you tick it** | Your edits would be replaced, though a copy is saved | `starts_ticked` in `window/updates.blood` |
+| **A test build starts out only reading** | It's for trying on a real machine, where looking should be safe. `aluco allow-changes` lifts it | `Config.only_reads` |
+| **The window packs its own typeface and graphics library**, and uses the system's for everything else | Those two differ most between systems. The others come with any desktop | `scripts/package/stage.sh` |
+| **Every release file holds the same tree**, built on Ubuntu 24.04 for plain x86-64 | One thing to test, and it runs on older chips and on any system as new | `BLOOD_CPU` in `scripts/package/stage.sh` |
+| **`install.sh` keeps each version in its own folder** and moves one link last | An update that breaks off changes nothing, and going back takes a second | `install.sh` |

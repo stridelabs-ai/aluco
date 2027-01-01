@@ -1,0 +1,8 @@
+namespace aluco
+
+test "a test build only reads until it's told otherwise" {
+    assert Config {}.only_reads("0.1.0-test.7")
+    assert !Config {}.only_reads("0.1.0")
+    assert !Config { read_only: .Some(false) }.only_reads("0.1.0-test.7")
+    assert Config { read_only: .Some(true) }.only_reads("0.1.0")
+}

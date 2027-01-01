@@ -18,7 +18,7 @@ pub struct Flip {
 
 /// What an answer from the command is for.
 @derive(Copy, Eq)
-pub enum For { Status, Check, Machines, Compare, Edit, History, Preview, Apply, Hide }
+pub enum For { Status, Check, Machines, Compare, Edit, History, Preview, Apply, Hide, Allow }
 
 /// A command to run: `aluco --json <args>`, on `machine` when it isn't this one.
 pub struct Ask {
@@ -78,6 +78,8 @@ pub enum Msg {
     Look { machine: str, words: Vec<str> }
     Apply
     CloseReview
+    /// Let Aluco make changes on the machine in the review.
+    Allow
     Ignore { id: str, undo: bool }
     NewSource { text: str }
     AddSource
@@ -141,7 +143,7 @@ pub fn App.ask(mut a: App, args: Vec<str>, goal: For) { a.asks.push(Ask { args: 
 priv fn App.place_of(a: App, goal: For) -> str {
     match goal {
         .Status | .Check | .History | .Hide => a.machine.clone()
-        .Preview | .Apply => match a.review { .Some(r) => r.machine.clone(), .None => "" }
+        .Preview | .Apply | .Allow => match a.review { .Some(r) => r.machine.clone(), .None => "" }
         _ => ""
     }
 }
@@ -209,6 +211,7 @@ pub fn App.update(mut a: App, move msg: Msg) {
         }
         .Apply => a.go_ahead()
         .CloseReview => a.close_review()
+        .Allow => if !a.is_busy(.Allow) { a.ask(["allow-changes"], .Allow) }
         .Ignore { id, undo } => { let args: Vec<str> = ["ignore", id]; if undo { args.push("--undo") }; a.ask(args, .Hide) }
         .NewSource { text } => a.new_source = text
         .AddSource => {
@@ -237,7 +240,7 @@ priv fn App.go_ahead(mut a: App) {
     if a.is_busy(.Apply) { return }
     let .Some(r) = a.review else { return }
     let .Some(pre) = r.preview else { return }
-    if pre.empty || r.done is .Some(_) { return }
+    if pre.empty || pre.read_only || r.done is .Some(_) { return }
     let args = r.words.clone()
     args.push("--apply")
     args.push(pre.id.clone())
@@ -315,6 +318,7 @@ priv fn App.answer(mut a: App, goal: For, machine: str, text: str, ok: bool) {
             .Compare => a.differences = .Some(std.json.decode<Vec<aluco.Difference>>(text)?)
             .History => a.changes = .Some(std.json.decode<Vec<aluco.Change>>(text)?)
             .Hide => a.ask(["status"], .Status)
+            .Allow => if a.review is .Some(r) { let words = r.words.clone(); a.ask(words, .Preview) }
             .Apply => a.trouble = "The change may have been made, but the answer couldn't be read. History shows what happened"
             .Preview => {
                 let pre = std.json.decode<aluco.Preview>(text)?

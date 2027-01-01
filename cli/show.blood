@@ -87,6 +87,7 @@ pub fn status_text(st: aluco.Status) -> str {
     if open > 0 { out.push(" See: aluco problems") }
     out.push("\n")
     if st.checked_at == 0 && st.skills.len() > 0 { out.push("Nothing has been checked for updates yet. Run: aluco updates\n") }
+    if st.read_only { out.push("Aluco only reads here for now. Allow changes with: aluco allow-changes\n") }
     let absent: Vec<str> = []
     for a in st.agents { if !a.installed { absent.push(a.label.clone()) } }
     if absent.len() > 0 { out.push("Not installed here: ${aluco.and_list(absent)}.\n") }

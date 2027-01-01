@@ -4,7 +4,7 @@ export BLOOD_CC ?= $(shell for c in clang-19 clang-20 clang-21 clang; do command
 SOURCES := $(shell find core cli window -name '*.blood' 2>/dev/null) workspace.blood package.lock
 PYTEST := uv run --locked --group test pytest
 
-.PHONY: help setup build check lint test functional window pictures real all try clean
+.PHONY: help setup build check lint test functional window pictures real dist all try clean
 
 help:
 	@printf '%s\n' \
@@ -15,6 +15,7 @@ help:
 	  'make window      Drive the real window the same way. Needs the graphics libraries.' \
 	  'make pictures    Take a picture of every page, in build/pictures.' \
 	  'make real        Check against the real npx skills and GitHub. Needs the network.' \
+	  'make dist        Build the archive that install.sh takes. VERSION=X.Y.Z' \
 	  'make all         Everything CI runs here.' \
 	  'make try         Run aluco on a made-up machine, never on your own setup.'
 
@@ -51,6 +52,13 @@ test: check lint
 
 functional: build
 	$(PYTEST) -n auto -m 'not window and not network' $(ARGS)
+
+# What people install, in dist/, as `make dist VERSION=0.1.0-test.1`.
+VERSION ?= 0.1.0-test.0
+dist:
+	scripts/package/stage.sh $(VERSION) build/stage
+	rm -rf dist
+	scripts/package/archive.sh $(VERSION) build/stage dist
 
 # Against the real npx skills and GitHub.
 real: build

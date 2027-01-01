@@ -131,20 +131,27 @@ priv fn change_there(p: aluco.Place, m: aluco.Peer, w: Wish, json: bool) needs {
     told(done, m.name, json)?
 }
 
+priv const ONLY_READS: str = "Aluco only reads on that machine for now, so nothing was changed. To let it make changes, run there: aluco allow-changes"
+
 /// Shows the preview and finds out whether to go on.
 priv fn ready(pre: aluco.Preview, doing: Doing, json: bool) -> bool needs { std.sys.Stdio } fails { Stop } {
     if doing.apply is .Some(id) {
         if id != pre.id { fail Stop { message: aluco.CHANGED_SINCE.clone() } }
         if pre.empty { fail Stop { message: "There's nothing to change" } }
+        if pre.read_only { fail Stop { message: ONLY_READS.clone() } }
         return true
     }
     if json {
-        if doing.yes && !pre.empty { return true }
+        if doing.yes && !pre.empty {
+            if pre.read_only { fail Stop { message: ONLY_READS.clone() } }
+            return true
+        }
         say("${std.json.encode(pre)}\n")
         return false
     }
     say(preview_text(pre))
     if pre.empty { return false }
+    if pre.read_only { say("\n$ONLY_READS.\n"); return false }
     if doing.yes { return true }
     agreed("\nGo ahead?", false)?
 }

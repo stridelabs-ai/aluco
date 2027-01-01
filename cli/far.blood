@@ -58,6 +58,12 @@ priv fn far(p: aluco.Place, peer: aluco.Peer, a: Args) needs { std.sys.Fs, std.s
             let all = std.json.decode<Vec<aluco.Change>>(text) catch { std.json.Bad { .. } => fail Stop { message: "${peer.name} gave an answer this aluco can't read" } }
             say(if json { "${std.json.encode(all)}\n" } else { history_text(all, now()) })
         }
+        .AllowChanges { stop } => {
+            let args: Vec<str> = ["--json", "allow-changes"]
+            if stop { args.push("--stop") }
+            let _ = far_answer(p, peer, args, 25)?
+            say_done(json, if stop { "Aluco only reads on ${peer.name} now" } else { "Aluco can make changes on ${peer.name} now. It still shows each one first" })
+        }
         .Ignore { id, undo } => {
             let args: Vec<str> = ["--json", "ignore", id.clone()]
             if undo { args.push("--undo") }

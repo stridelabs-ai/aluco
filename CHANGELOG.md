@@ -15,3 +15,6 @@
 - Changes: turn skills on or off in each agent, update them, add them from GitHub or from a CLI,
   share one with every agent, and remove a stray link. Each shows everything it would write first
   and asks, here or on another machine. `aluco undo` takes back any of them for 30 days.
+- `install.sh` installs Aluco in your home folder without a password, updates it, goes back a version
+  and removes it. Test builds come from CI and start out only reading, until `aluco allow-changes`.
+- Packages for Ubuntu and Arch, installed on clean systems by CI.

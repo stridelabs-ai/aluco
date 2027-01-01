@@ -30,7 +30,7 @@ pub fn Scan.main_copy(s: aluco.Scan, p: aluco.Place, name: str) -> Option<u64> {
 
 /// Everything `aluco status` reports.
 pub fn build_status(p: aluco.Place, cfg: aluco.Config, s: aluco.Scan, checked: aluco.Checked, now: i64) -> aluco.Status needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
-    let out = Status { read_at: now, checked_at: checked.at, machine: read_machine(p) }
+    let out = Status { read_at: now, checked_at: checked.at, machine: read_machine(p), read_only: cfg.only_reads(VERSION) }
     out.installers = installers(p, cfg, s, checked)
     for name in s.names() {
         let .Some(copy) = s.main_copy(p, name) else { continue }
