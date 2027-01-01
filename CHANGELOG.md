@@ -18,3 +18,4 @@
 - `install.sh` installs Aluco in your home folder without a password, updates it, goes back a version
   and removes it. Test builds come from CI and start out only reading, until `aluco allow-changes`.
 - Packages for Ubuntu and Arch, installed on clean systems by CI.
+- A release workflow: a version tag builds, tries and publishes Aluco, then tells the package repo.

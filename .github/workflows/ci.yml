@@ -96,12 +96,11 @@ jobs:
           - { os: ubuntu-24.04-arm, arch: aarch64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
-    env:
-      VERSION: 0.1.0-test.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - run: echo "VERSION=$(sed -n 's/^pub const VERSION.*"\(.*\)"$/\1/p' core/version.blood)-test.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
       - run: scripts/setup/linux-packages.sh window
       - run: scripts/setup/wgpu.sh
       - run: scripts/setup/blood.sh && echo "$PWD/.tools/blood" >> "$GITHUB_PATH"
