@@ -12,6 +12,8 @@ pub struct Copy1 {
     pub codex_manual: bool = false
     /// The CLI named in its marker, and the version that wrote it.
     pub marker: Option<(str, str)> = .None
+    /// What the marker says the files added up to when they were written. Older ones don't.
+    pub wrote_hash: str = ""
     /// The plugin it comes with, as Claude names it.
     pub plugin: str = ""
 }
@@ -151,7 +153,9 @@ priv fn Scan.copy_at(mut s: aluco.Scan, dir: str) -> Option<u64> needs { std.sys
     c.codex_manual = codex_manual(yaml_text)
     for e in std.sys.Fs.list(dir)? {
         if e.name.starts_with(".") && e.name.ends_with("-managed") && e.kind is .File {
-            c.marker = read_marker(read_if_can(std.path.join(dir, e.name)))
+            let text = read_if_can(std.path.join(dir, e.name))
+            c.marker = read_marker(text)
+            c.wrote_hash = marker_hash(text)
         }
     }
     s.copies.push(c)

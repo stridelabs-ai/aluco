@@ -45,6 +45,19 @@ pub fn is_marker(path: str) -> bool {
 /// One number for the whole folder that ignores markers: equal only when every file is.
 pub fn Tree.fingerprint(t: aluco.Tree) -> str { tree_hash(t, { p => !is_marker(p) }) }
 
+/// The number a CLI keeps in its own marker for the files it wrote, as the `cli-skills` convention
+/// works it out: what `sha256sum` prints for each file, hashed together.
+pub fn Tree.cli_hash(t: aluco.Tree, cli: str) -> str {
+    let all = std.crypto.Sha256.new()
+    for f in t.files {
+        if f.path == ".$cli-managed" || f.path == ".DS_Store" || f.path.ends_with("/.DS_Store") { continue }
+        let one = std.crypto.Sha256.new()
+        one.update(f.bytes)
+        all.update("${std.enc.hex_str(one.finish())}  ${f.path}\n")
+    }
+    std.enc.hex_str(all.finish())
+}
+
 /// The number `npx skills` keeps as `skillFolderHash` for a skill that didn't come from Git.
 pub fn Tree.npx_hash(t: aluco.Tree) -> str {
     tree_hash(t, { p => npx_installs(p) })

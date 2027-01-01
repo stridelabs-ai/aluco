@@ -90,3 +90,15 @@ pub fn read_marker(text: str) -> Option<(str, str)> {
     let version = if open < close { line[open + 1..close].clone() } else { "" }
     .Some((words[2].clone(), version))
 }
+
+/// The number in a marker that stands for the files its CLI wrote, or nothing in an older marker:
+/// a line `files sha256 (...)`, as the `cli-skills` convention has it.
+pub fn marker_hash(text: str) -> str {
+    for line in text.lines() {
+        if line.starts_with("files sha256 (") && line.ends_with(")") {
+            let n = line[14..line.len() - 1].clone()
+            if n.len() == 64 { return n }
+        }
+    }
+    ""
+}

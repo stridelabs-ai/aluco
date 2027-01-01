@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
 
 from home import folder_hash, row
 
@@ -48,6 +49,35 @@ def test_edits_to_a_clis_skill_are_noticed(home):
     k = row(check(home), "roostctl")
     assert k["freshness"] == "edited"
     assert not list((home.path / ".local/state/aluco").glob("trial-*")), "a trial home was left behind"
+
+
+def mark(home, name, cli, version):
+    """Gives a skill the newer marker, worked out the way the `cli-skills` convention says to."""
+    number = subprocess.run(
+        f"find . -type f ! -path './.{cli}-managed' ! -name .DS_Store -printf '%P\\n' | LC_ALL=C sort | xargs -d '\\n' sha256sum -- | sha256sum",
+        shell=True, cwd=home.path / ".agents/skills" / name, check=True, capture_output=True, text=True,
+    ).stdout.split()[0]
+    home.file(f".agents/skills/{name}/.{cli}-managed", f"managed by {cli} skill install ({version})\nfiles sha256 ({number})\n")
+
+
+def test_a_marker_shows_edits_to_a_version_aluco_never_saw(home):
+    home.cli("parcel", "0.3.0")
+    home.releases(parcel="0.3.0")
+    home.skill("parcel", cli=("parcel", "0.2.2"))
+    home.file(".agents/skills/parcel/references/a b.md", "more\n")
+    mark(home, "parcel", "parcel", "0.2.2")
+    assert row(check(home), "parcel")["freshness"] == "behind_cli"
+    home.file(".agents/skills/parcel/SKILL.md", "---\nname: parcel\n---\nmine now\n")
+    assert row(home.run("--json", "status").json, "parcel")["freshness"] == "edited"
+
+
+def test_a_new_cli_with_the_same_skill_leaves_nothing_to_update(home):
+    home.cli("prox", "0.6.0", {"prox": "The same.\n"})
+    home.releases(prox="0.6.0")
+    home.skill("prox", body="The same.\n", cli=("prox", "0.5.1"))
+    st = check(home)
+    assert row(st, "prox")["freshness"] == "current"
+    assert st["installers"]["clis"][0]["state"] == "current"
 
 
 def test_npx_skills(home):
