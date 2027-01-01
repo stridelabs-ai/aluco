@@ -32,9 +32,32 @@ as it came up, on Blood 0.0.30.
 - **A capturing closure can't be kept in a `let`**, and an array literal can't be passed where a
   `Vec` is wanted without `.to_vec()`.
 - **The TOML editor can replace a list item but not add one.**
-- **The window asks the desktop for a title bar and GNOME on Wayland gives none.** See
-  [step 2's notes](#the-window) once they're here.
+- **No type aliases**, so every drawing function spells out `mut v: ui.View<Msg>`.
+- **`priv` means private to the namespace, not the file.** Two files can't both have a `SHARES`.
 
 ## The window
 
-To come with step 2.
+Good:
+
+- **It draws off screen with the same code**, and the picture comes from the window itself. Tests
+  need a Vulkan driver but no display, and a software driver is enough.
+- **The accessibility tree is there to read** (`scene.a11y.pack_full`), with names, roles and
+  places. Our tests find things by their words and press where they are. They never look at pixels.
+- **Layout is easy to reason about**: rows, columns and grids with fixed, filling and hugging sizes.
+- **A 3 MB program** opens in about a tenth of a second here.
+
+Bad, or surprising:
+
+- **It asks the desktop for a title bar, and GNOME on Wayland gives none.** `aluco app` starts the
+  window through X11 there. Hyprland and COSMIC are fine.
+- **A child process has no file descriptor to wait on**, so the window looks at running commands 25
+  times a second while one runs, and not at all otherwise.
+- **The closures passed to `Runner.next` can't share a value that one of them changes.** Work that
+  touches processes happens in the loop's body, after each turn.
+- **Linear values (files, children) spread**: every early return has to deal with them. It's right,
+  and it takes a few tries.
+- **No horizontal scrolling on Linux**, so each page has to fit a window 960 points wide. A test
+  checks that.
+- **Screen readers aren't connected on Linux yet**, although the tree for them is built.
+- **The graphics driver writes a cache in the home folder.** With `--root`, that goes in the
+  throwaway home too.

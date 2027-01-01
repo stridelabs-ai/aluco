@@ -1,0 +1,148 @@
+/// The window's main loop: starts commands, hands their answers to `App`, and, for tests, answers
+/// a control socket.
+namespace aluco_window
+
+@derive(Copy, Eq) priv enum Win { Main }
+
+/// A running `aluco` command.
+priv struct Job {
+    child: std.sys.IoChild
+    goal: For
+    out: std.bytes.Bytes
+}
+
+priv struct Options {
+    root: str = ""
+    command: str = ""
+    control: str = ""
+    width: f32 = 1180.0
+    height: f32 = 820.0
+    headless: bool = false
+}
+
+priv struct BadOption { message: str }
+
+priv fn read_options() -> Options needs { std.sys.Env } fails { BadOption } {
+    let o = Options {}
+    let args = std.os.args()
+    let i: u64 = 0
+    while i < args.len() {
+        let name = args[i].clone()
+        if name == "--headless" { o.headless = true; i += 1; continue }
+        let value = args.get_cloned(i + 1) ?? { fail BadOption { message: "$name needs a value" } }
+        if name == "--root" { o.root = value }
+        else if name == "--command" { o.command = value }
+        else if name == "--control" { o.control = value }
+        else if name == "--width" { o.width = (std.num.parse_u64(value) ?? 1180).to_f32() }
+        else if name == "--height" { o.height = (std.num.parse_u64(value) ?? 820).to_f32() }
+        else { fail BadOption { message: "aluco-window doesn't know $name" } }
+        i += 2
+    }
+    o
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Unix.Live } {
+        std.sys.Process.ignore_sigpipe()
+        let o = read_options() catch { e => { std.sys.Stdio.eprintln(e.message); return 2 } }
+        if o.command == "" { o.command = find_command() }
+        open(o)
+    }
+}
+
+/// The `aluco` beside this program, or the one on the search path.
+priv fn find_command() -> str needs { std.sys.Fs, std.sys.Process } {
+    let here = std.sys.Process.self_path() ?? ""
+    let beside = std.path.join(std.path.parent(here) ?? "", "aluco")
+    let found = std.sys.Fs.stat(beside) catch { std.sys.IoError { .. } => return "aluco" }
+    if found.kind is .File { beside } else { "aluco" }
+}
+
+priv fn seconds() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000_000 }
+
+priv fn open(o: Options) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Stdio } {
+    let app = App.start(o.root)
+    app.now = seconds()
+    let r = if o.headless { ui.app.Runner.open_headless<Win, Msg>() } else { ui.app.Runner.open<Win, Msg>() }
+    defer r.close()
+    let fonts = ui.app.FontSet.new()
+    fonts.add(ui.FACE_REGULAR, "Inter")
+    fonts.add(ui.FACE_MEDIUM, "Inter")
+    fonts.add(ui.FACE_SEMIBOLD, "Inter")
+    fonts.add(ui.FACE_BOLD, "Inter")
+    r.set_fonts(move fonts)
+    let listener: Option<std.os.Fd> = if o.control == "" { .None } else {
+        try { Option.Some(std.sys.Unix.listen_with_mode(o.control, 4, 0o600)?) } catch { std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("The control socket couldn't open: ${kind.message()}")
+            return 2
+        } }
+    }
+    let jobs: Vec<Job> = []
+    let title = if o.root == "" { "Aluco" } else { "Aluco, on a test machine" }
+    let socket: i32 = if listener is .Some(l) { l.borrow().raw_fd() } else { -1 }
+    while r.next(mut app,
+        { s, mut sh =>
+            sh.window(.Main, title, o.width, o.height)
+            sh.on_close(Msg.Close)
+            if s.running.len() > 0 || s.asks.len() > 0 { sh.every("jobs", std.time.millis(40), Msg.Tick) }
+            else { sh.every("clock", std.time.seconds(20), Msg.Tick) }
+            if socket >= 0 { sh.fd(socket, Msg.Control) }
+        },
+        { _id, s, mut v => draw(s, mut v) },
+        { mut s, move msg, mut cmds =>
+            s.update(move msg)
+            if s.quit { cmds.quit() }
+        }) {
+        app.now = seconds()
+        start_jobs(mut app, mut jobs, o)
+        if read_jobs(mut app, mut jobs) { r.invalidate_all() }
+        if app.copied != "" {
+            let text = std.mem.take(mut app.copied)
+            let _ = r.with_window(.Main) { mut w => let _ = w.clipboard_write(text) }
+        }
+        if app.control {
+            app.control = false
+            if listener is .Some(l) { answer_control(l, mut r, app) }
+        }
+    }
+    for j in move jobs { let _ = (move j.child).close_exit() ?? std.sys.Exit.Unknown }
+    if move listener is .Some(l) { let _ = std.sys.Fs.close(move l) ?? () }
+    0
+}
+
+priv fn start_jobs(mut a: App, mut jobs: Vec<Job>, o: Options) needs { std.sys.Process } {
+    for q in move std.mem.take(mut a.asks) {
+        let cmd = std.sys.command(o.command)
+        if o.root != "" { cmd.args.push("--root"); cmd.args.push(o.root.clone()) }
+        cmd.args.push("--json")
+        for x in q.args { cmd.args.push(x.clone()) }
+        try {
+            jobs.push(Job { child: std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?, goal: q.goal, out: std.bytes.Bytes.new() })
+            a.running.push(q.goal)
+        } catch { std.sys.IoError { kind, .. } => a.update(.Answer { goal: q.goal, text: "The aluco command couldn't start: ${kind.message()}", ok: false }) }
+    }
+}
+
+/// Takes whatever the running commands have said so far, without waiting for more. Says whether
+/// one finished.
+priv fn read_jobs(mut a: App, mut jobs: Vec<Job>) -> bool needs { std.sys.Process } {
+    let any = false
+    let i: u64 = 0
+    while i < jobs.len() {
+        let over = false
+        try {
+            while true {
+                let n = jobs[i].child.read_stdout_within(mut jobs[i].out, 1)?
+                if n == 0 { over = true; break }
+            }
+        } catch { std.sys.IoError { kind, .. } => if !(kind is .TimedOut) && !(kind is .WouldBlock) { over = true } }
+        if !over { i += 1; continue }
+        let j = jobs.swap_remove(i) ?? { return any }
+        any = true
+        let text = std.text.from_utf8_lossy(j.out.view_of())
+        let goal = j.goal
+        let ok = ((move j.child).wait() ?? std.sys.Exit.Unknown) is .Code { code: 0 }
+        a.update(.Answer { goal, text, ok })
+    }
+    any
+}

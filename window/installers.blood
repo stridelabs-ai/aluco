@@ -1,0 +1,61 @@
+/// Who updates what: the CLIs that bring their own skills, and the repos npx skills knows.
+namespace aluco_window
+
+priv const CLI_SHARES: [ui.GridTrack; 6] = [.Fr { n: 1.3 }, .Fr { n: 1.4 }, .Fr { n: 1.0 }, .Fr { n: 1.4 }, .Fr { n: 0.8 }, .Fr { n: 1.6 }]
+priv const NPX_SHARES: [ui.GridTrack; 3] = [.Fr { n: 2.6 }, .Fr { n: 0.8 }, .Fr { n: 2.6 }]
+
+pub fn installers_page(a: App, mut v: ui.View<Msg>) {
+    heading(mut v, "Installers", "Each skill is updated by whatever installed it. This page shows who that is.") { mut v => let _ = v.scope_id() }
+    let .Some(st) = a.status else { return }
+    section(mut v, "clis-title", "Your CLIs", "Found by the marker file that each CLI leaves in the skills it installs.")
+    let frame = framed(mut v)
+    v.col("clis", ui.Box { style: frame }) { mut v =>
+        header_row(mut v, ["CLI", "On this machine", "Newest", "Skill written by", "Skills", "State"], CLI_SHARES)
+        if st.installers.clis.len() == 0 { cell_text(mut v, "none", "No CLI has installed a skill here.", ui.FACE_REGULAR, DIM) }
+        for i in 0..st.installers.clis.len() {
+            let t = st.installers.clis[i]
+            if i > 0 { rule(mut v, "line $i") }
+            table_row(mut v, t.name, CLI_SHARES) { mut v =>
+                cell_text(mut v, "name", t.name, ui.FACE_MEDIUM, INK)
+                cell_text(mut v, "here", if t.path == "" { "Not here" } else if t.version == "" { "Installed" } else { t.version.clone() }, ui.FACE_REGULAR, INK)
+                cell_text(mut v, "newest", if t.newest == "" { "Unknown" } else { t.newest.clone() }, ui.FACE_REGULAR, if t.state is .CliBehind { BLUE } else { INK })
+                cell_text(mut v, "wrote", if t.written_by == "" { "No skill yet" } else { t.written_by.clone() }, ui.FACE_REGULAR, if t.state is .BehindCli { BLUE } else { INK })
+                cell_text(mut v, "count", "${t.skills.len()}", ui.FACE_REGULAR, INK)
+                let pad = v.style(ui.Style { pad: ui.Insets.xy(6.0, 6.0) })
+                v.col("state", ui.Box { style: pad }) { mut v =>
+                    let (text, ink) = match t.state {
+                        .Current => ("Up to date", GREEN)
+                        .BehindCli => ("Skill is behind", BLUE)
+                        .CliBehind => ("CLI is behind", BLUE)
+                        .Edited => ("Edited here", AMBER)
+                        .Failed => ("Check failed", RED)
+                        .Unchecked => ("Not checked", DIM)
+                        _ => ("Can't tell", DIM)
+                    }
+                    badge(mut v, "badge", text, ink)
+                }
+            }
+        }
+    }
+    section(mut v, "npx-title", "npx skills", "Listed in its own record of what it installed.")
+    let frame2 = framed(mut v)
+    v.col("npx", ui.Box { style: frame2 }) { mut v =>
+        header_row(mut v, ["Source", "Skills", "State"], NPX_SHARES)
+        if st.installers.npx.len() == 0 { cell_text(mut v, "none", "npx skills hasn't installed anything here.", ui.FACE_REGULAR, DIM) }
+        for i in 0..st.installers.npx.len() {
+            let n = st.installers.npx[i]
+            if i > 0 { rule(mut v, "line $i") }
+            table_row(mut v, n.source, NPX_SHARES) { mut v =>
+                cell_text(mut v, "source", "${n.source}${if !n.mine && n.source.contains("/") && !n.source.starts_with("/") { ", third-party" } else { "" }}", ui.FACE_REGULAR, INK)
+                cell_text(mut v, "count", "${n.skills.len()}", ui.FACE_REGULAR, INK)
+                let (text, ink) = if n.source.starts_with("/") { ("Nothing to check", DIM) }
+                    else if n.failed > 0 { ("Check failed", RED) }
+                    else if n.updates > 0 { ("${n.updates} update${if n.updates == 1 { "" } else { "s" }}", BLUE) }
+                    else if st.checked_at == 0 { ("Not checked", DIM) }
+                    else { ("Up to date", GREEN) }
+                let pad = v.style(ui.Style { pad: ui.Insets.xy(6.0, 6.0) })
+                v.col("state", ui.Box { style: pad }) { mut v => badge(mut v, "badge", text, ink) }
+            }
+        }
+    }
+}

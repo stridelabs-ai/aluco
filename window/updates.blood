@@ -1,0 +1,45 @@
+/// What's behind, and why.
+namespace aluco_window
+
+priv const UPDATE_SHARES: [ui.GridTrack; 3] = [.Fr { n: 1.3 }, .Fr { n: 2.6 }, .Fr { n: 2.4 }]
+
+pub fn updates_page(a: App, mut v: ui.View<Msg>) {
+    let when = match a.status {
+        .Some(st) => if st.checked_at == 0 { "Not checked yet. Nothing updates by itself." } else { "Last checked ${ago(a.now, st.checked_at)}. Nothing updates by itself." }
+        .None => "Nothing updates by itself."
+    }
+    heading(mut v, "Updates", when) { mut v =>
+        button(mut v, "check", if a.is_busy(.Check) { "Checking…" } else { "Check now" }, .Plain, .Check)
+    }
+    let .Some(st) = a.status else { return }
+    group(st, mut v, "github", "Newer on GitHub", "npx skills compares its saved fingerprint of the folder with GitHub.", "Runs") { k => k.freshness is .Update }
+    group(st, mut v, "marker", "Behind the CLI that installed it", "The skill's marker names the CLI version that wrote it.", "Runs") { k => k.freshness is .BehindCli }
+    group(st, mut v, "cli", "The CLI itself is behind", "Its skill can only be as new as the CLI, so upgrade that first, in a terminal.", "Runs") { k => k.freshness is .CliBehind }
+    group(st, mut v, "alone", "Left alone", "These need a decision, or can't be checked.", "") { k => k.freshness is .Edited || k.freshness is .Failed || k.freshness is .Local || k.freshness is .Unknown || k.freshness is .Unchecked }
+    if behind(st) == 0 && st.checked_at > 0 { para(mut v, "fine", "Nothing is behind.", 13.0, DIM) }
+}
+
+priv fn group(st: aluco.Status, mut v: ui.View<Msg>, key: str, title: str, about: str, last: str, want: |aluco.Skill| -> bool) {
+    let any = false
+    for k in st.skills { if want(k) { any = true } }
+    if !any { return }
+    v.col(key, ui.Box { gap: 10.0 }) { mut v =>
+        section(mut v, "title", title, about)
+        let frame = framed(mut v)
+        v.col("table", ui.Box { style: frame }) { mut v =>
+            header_row(mut v, ["Skill", "What we know", last.clone()], UPDATE_SHARES)
+            let first = true
+            for k in st.skills {
+                if !want(k) { continue }
+                if !first { rule(mut v, "line ${k.name}") }
+                first = false
+                table_row(mut v, k.name, UPDATE_SHARES) { mut v =>
+                    let name = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(rgb(INK)), hover_color: .Some(rgb(BLUE)), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(12.0, 7.0) })
+                    v.button_box("open", k.name, .Fill, .Hug, name, .Open { skill: k.name.clone() })
+                    cell_text(mut v, "why", "${k.detail}${if k.third_party && k.freshness is .Update { ". Third-party, so read it first" } else { "" }}", ui.FACE_REGULAR, DIM)
+                    if last == "" { cell_text(mut v, "state", fresh_word(k), ui.FACE_REGULAR, fresh_color(k.freshness)) } else { cell_text(mut v, "runs", if k.runs == "" { "Upgrade ${k.source} yourself" } else { k.runs.clone() }, ui.FACE_MONO, INK) }
+                }
+            }
+        }
+    }
+}

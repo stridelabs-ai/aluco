@@ -1,0 +1,103 @@
+/// One skill: where it came from, and its switch in each agent.
+namespace aluco_window
+
+priv const AGENT_SHARES: [ui.GridTrack; 5] = [.Fixed { pt: 76.0 }, .Fixed { pt: 124.0 }, .Fr { n: 1.5 }, .Fr { n: 1.9 }, .Fr { n: 2.1 }]
+
+pub fn skill_page(a: App, mut v: ui.View<Msg>) {
+    let .Some(st) = a.status else { return }
+    small_button(mut v, "back", "Back to all skills", .Quiet, .Go { page: .Skills })
+    let found: Option<u64> = .None
+    for i in 0..st.skills.len() { if st.skills[i].name == a.skill { found = .Some(i) } }
+    let .Some(at) = found else { para(mut v, "gone", "${a.skill} isn't on this machine any more.", 13.0, DIM); return }
+    let k = st.skills[at]
+    heading(mut v, k.name, if k.description == "" { "It has no description, so agents can't tell when to use it." } else { k.description.clone() }) { mut v => let _ = v.scope_id() }
+    facts(k, mut v)
+    section(mut v, "agents-title", "In each agent", "Off is written to the agent's own settings. The skill's files stay where they are.")
+    let frame = framed(mut v)
+    v.col("agents", ui.Box { style: frame }) { mut v =>
+        header_row(mut v, ["Agent", "Switch", "Starts", "Read from", "Off is saved in"], AGENT_SHARES)
+        for i in 0..st.agents.len() {
+            if i > 0 { rule(mut v, "line $i") }
+            agent_line(a, st.agents[i], k.cells[i], k, mut v)
+        }
+    }
+    if a.flips.len() > 0 { pending(a, mut v) }
+    let first = true
+    for p in st.problems {
+        if p.ignored || !p.skills.contains(k.name) { continue }
+        if first { section(mut v, "problems-title", "Problems", "Found by reading the skill's files.") }
+        first = false
+        problem_card(a, p, mut v)
+    }
+}
+
+priv fn facts(k: aluco.Skill, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { radius: 8.0, border_w: 1.0, border: .Some(rgb(LINE)), pad: ui.Insets.xy(16.0, 14.0) })
+    let source = match k.installer {
+        .Cli => "The ${k.source} command"
+        .Npx => if k.freshness is .Local { k.source.clone() } else { "${k.source} on GitHub${if k.third_party { ", third-party" } else { "" }}" }
+        .Omarchy => "Omarchy"
+        .Plugin => "The ${k.source} plugin"
+        .Unknown => "Unknown"
+    }
+    let by = match k.installer {
+        .Cli => "${k.source} skill install${if k.written_by != "" { " (${k.written_by})" } else { "" }}"
+        .Npx => "npx skills${if day(k.installed_at) != "" { ", ${day(k.installed_at)}" } else { "" }}"
+        .Omarchy => "Omarchy"
+        .Plugin => "Claude's plugins"
+        .Unknown => "Unknown"
+    }
+    v.grid("facts", ui.Box { style: st, gap: 14.0 }, [ui.GridTrack.Fr(1.0), ui.GridTrack.Fr(1.0)]) { mut v =>
+        fact(mut v, "Source", source, INK, false)
+        fact(mut v, "Installed by", by, INK, false)
+        fact(mut v, "Files", k.dir, INK, true)
+        v.col("Version", ui.Box { gap: 2.0 }) { mut v =>
+            word(mut v, "name", "Version", 12.0, ui.FACE_REGULAR, DIM)
+            word(mut v, "word", fresh_word(k), 13.0, ui.FACE_REGULAR, if k.freshness is .Current { GREEN } else { fresh_color(k.freshness) })
+            if k.detail != "" { para(mut v, "detail", k.detail, 12.0, DIM) }
+        }
+    }
+}
+
+priv fn fact(mut v: ui.View<Msg>, name: str, value: str, ink: u32, path: bool) {
+    v.col(name, ui.Box { gap: 2.0 }) { mut v =>
+        word(mut v, "name", name, 12.0, ui.FACE_REGULAR, DIM)
+        if path { mono(mut v, "value", value, ink) } else { para(mut v, "value", value, 13.0, ink) }
+    }
+}
+
+priv fn agent_line(a: App, g: aluco.AgentInfo, c: aluco.Cell, k: aluco.Skill, mut v: ui.View<Msg>) {
+    table_row(mut v, g.id, AGENT_SHARES) { mut v =>
+        cell_text(mut v, "name", g.label, ui.FACE_MEDIUM, INK)
+        let pad = v.style(ui.Style { pad: ui.Insets.xy(12.0, 5.0) })
+        v.col("switch", ui.Box { style: pad }) { mut v => if c.switchable { switch(a, k, c, mut v) } }
+        let starts = match c.start {
+            .Auto => if c.twice { "Auto, loaded twice" } else if c.ignores_manual { "Auto, though marked manual" } else { "Auto" }
+            .Manual => "Manual"
+            .Off => "Off"
+            .Missing => "Not in a folder it reads"
+        }
+        cell_text(mut v, "starts", starts, ui.FACE_REGULAR, if c.ignores_manual || c.twice { AMBER } else { INK })
+        cell_text(mut v, "from", if c.read_from == "" { "" } else if c.linked { "A link in ${c.read_from}" } else { c.read_from.clone() }, ui.FACE_REGULAR, DIM)
+        cell_text(mut v, "saved", if c.note != "" { c.note.clone() } else if c.switchable { g.settings.clone() } else { "" }, ui.FACE_REGULAR, DIM)
+    }
+}
+
+priv fn switch(a: App, k: aluco.Skill, c: aluco.Cell, mut v: ui.View<Msg>) {
+    let flipped = a.flipped(k.name, c.agent)
+    let on = match flipped { .Some(x) => x, .None => !(c.start is .Off) }
+    let group = v.style(ui.Style { radius: 7.0, border_w: 1.0, border: .Some(rgb(if flipped is .Some(_) { BLUE } else { LINE })), bg: .Some(rgb(PANEL)), pad: ui.Insets.all(3.0) })
+    v.row("group", ui.Box { w: .Hug, gap: 2.0, style: group }) { mut v =>
+        for i in 0..2u64 {
+            let here = (i == 0) == on
+            let st = v.style(ui.Style {
+                font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center)
+                radius: 5.0
+                bg: .Some(if here { rgb(EDGE) } else { ui.Color.clear() })
+                color: .Some(rgb(if here { INK } else { DIM }))
+            })
+            let name = if i == 0 { "On" } else { "Off" }
+            v.button_box(name, name, .Fixed(44.0), .Fixed(24.0), st, if here { Msg.Tick } else { .Press { skill: k.name.clone(), agent: c.agent.clone() } })
+        }
+    }
+}

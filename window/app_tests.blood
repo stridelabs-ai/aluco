@@ -1,0 +1,47 @@
+namespace aluco_window
+
+@derive(std.Json) priv struct Said { priv error: str = "" }
+
+priv fn sample() -> App {
+    let cell = aluco.Cell { agent: "codex", start: .Auto, switchable: true }
+    let locked = aluco.Cell { agent: "craze", start: .Auto }
+    let a = App {}
+    a.status = .Some(aluco.Status { skills: [aluco.Skill { name: "deploy", cells: [cell, locked] }] })
+    a
+}
+
+test "pressing a cell twice leaves nothing waiting" {
+    let a = sample()
+    a.update(.Press { skill: "deploy", agent: "codex" })
+    assert a.flipped("deploy", "codex") == .Some(false)
+    a.update(.Press { skill: "deploy", agent: "codex" })
+    assert a.flips.len() == 0
+}
+
+test "a cell with no switch can't be pressed" {
+    let a = sample()
+    a.update(.Press { skill: "deploy", agent: "craze" })
+    assert a.flips.len() == 0
+}
+
+test "a second check doesn't start while one runs" {
+    let a = sample()
+    a.update(.Check)
+    a.update(.Check)
+    assert a.asks.len() == 1
+}
+
+test "a failed answer keeps the last good one and says why" {
+    let a = sample()
+    a.update(.Answer { goal: .Status, text: std.json.encode(Said { error: "no such folder" }), ok: false })
+    assert a.trouble == "no such folder"
+    assert a.status is .Some(_)
+}
+
+test "times and days read like words" {
+    assert ago(1000, 995) == "just now"
+    assert ago(1000, 1000 - 120) == "2 minutes ago"
+    assert ago(100_000, 100_000 - 3600) == "1 hour ago"
+    assert day("2026-12-06T10:00:00Z") == "Dec 6"
+    assert day("") == ""
+}

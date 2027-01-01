@@ -1,0 +1,142 @@
+/// The grid: every skill, and how it starts in each agent.
+namespace aluco_window
+
+priv const GRID_SHARES: [ui.GridTrack; 8] = [
+    .Fr { n: 1.5 }, .Fixed { pt: 76.0 }, .Fixed { pt: 76.0 }, .Fixed { pt: 76.0 }, .Fixed { pt: 76.0 }, .Fixed { pt: 76.0 }, .Fr { n: 1.2 }, .Fr { n: 1.0 },
+]
+
+pub fn skills_page(a: App, mut v: ui.View<Msg>) {
+    heading(mut v, "Skills", "What each agent loads on this machine. Click a cell to switch a skill on or off.") { mut v =>
+        button(mut v, "check", if a.is_busy(.Check) { "Checking…" } else { "Check for updates" }, .Plain, .Check)
+    }
+    let .Some(st) = a.status else {
+        para(mut v, "wait", "Reading this machine…", 13.0, DIM)
+        return
+    }
+    v.row("bar", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        filters(a, st, mut v)
+        v.spacer("gap", .Fill, .Fixed(1.0))
+        word(mut v, "find-label", "Find", 13.0, ui.FACE_REGULAR, DIM)
+        let box_style = v.style(ui.Style { radius: 6.0, border_w: 1.0, border: .Some(rgb(EDGE)), bg: .Some(rgb(PANEL)), color: .Some(rgb(if a.find == "" { DIM } else { INK })), font: ui.Font.sized(13.0, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 6.0) })
+        v.field("find", "Skill name", a.find, ui.FieldSpec { w: .Fixed(200.0), h: .Fixed(32.0), style: box_style }) { move text => .Find { text } }
+    }
+    let frame = framed(mut v)
+    let wanted = a.find.trim().lower()
+    v.col("grid", ui.Box { style: frame }) { mut v =>
+        header_row(mut v, ["Skill", "Claude", "Codex", "agy", "Grok", "craze", "Installed by", "Version"], GRID_SHARES)
+        let any = false
+        for k in st.skills {
+            if !a.filter.keeps(k) || !k.name.lower().contains(wanted) { continue }
+            if any { rule(mut v, "line ${k.name}") }
+            any = true
+            skill_line(a, k, mut v)
+        }
+        if !any { cell_text(mut v, "none", if st.skills.len() == 0 { "No skills are installed here yet." } else { "No skill matches." }, ui.FACE_REGULAR, DIM) }
+    }
+    legend(mut v)
+    if a.flips.len() > 0 { pending(a, mut v) }
+}
+
+priv fn filters(a: App, st: aluco.Status, mut v: ui.View<Msg>) {
+    let group = v.style(ui.Style { radius: 8.0, border_w: 1.0, border: .Some(rgb(LINE)), bg: .Some(rgb(PANEL)), pad: ui.Insets.all(3.0) })
+    v.row("filters", ui.Box { w: .Hug, gap: 2.0, style: group }) { mut v =>
+        for i in 0..4u64 {
+            let (f, name) = match i {
+                0 => (Filter.All, "All")
+                1 => (Filter.Updates, "Updates")
+                2 => (Filter.Problem, "With a problem")
+                _ => (Filter.ThirdParty, "Third-party")
+            }
+            let n: u64 = 0
+            for k in st.skills { if f.keeps(k) { n += 1 } }
+            let here = a.filter == f
+            let s = v.style(ui.Style {
+                font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)
+                pad: ui.Insets.xy(10.0, 4.0)
+                radius: 6.0
+                bg: .Some(if here { rgb(EDGE) } else { ui.Color.clear() })
+                hover_bg: .Some(if here { rgb(EDGE) } else { rgb(LINE) })
+                color: .Some(rgb(if here { INK } else { DIM }))
+            })
+            v.button_box(name, "$name $n", .Hug, .Fixed(28.0), s, .Pick { filter: f })
+        }
+    }
+}
+
+priv fn skill_line(a: App, k: aluco.Skill, mut v: ui.View<Msg>) {
+    table_row(mut v, k.name, GRID_SHARES) { mut v =>
+        let st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(rgb(INK)), hover_color: .Some(rgb(BLUE)), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(12.0, 6.0) })
+        v.button_box("open", k.name, .Fill, .Fixed(32.0), st, .Open { skill: k.name.clone() })
+        for c in k.cells { cell(a, k, c, mut v) }
+        cell_text(mut v, "by", by_word(k), ui.FACE_REGULAR, DIM)
+        cell_text(mut v, "version", fresh_short(k), ui.FACE_REGULAR, fresh_color(k.freshness))
+    }
+}
+
+/// The dot and word for how a skill starts.
+pub fn start_look(c: aluco.Cell, flipped: Option<bool>) -> (str, u32, bool) {
+    if flipped is .Some(on) { return if on { ("On", INK, true) } else { ("Off", DIM, false) } }
+    if c.twice { return ("Twice", AMBER, true) }
+    match c.start {
+        .Auto => if c.ignores_manual { ("Auto", AMBER, true) } else { ("Auto", INK, true) }
+        .Manual => ("Manual", DIM, false)
+        .Off => ("Off", DIM, false)
+        .Missing => ("None", DIM, false)
+    }
+}
+
+priv fn cell(a: App, k: aluco.Skill, c: aluco.Cell, mut v: ui.View<Msg>) {
+    let flipped = a.flipped(k.name, c.agent)
+    let (label, ink, filled) = start_look(c, flipped)
+    let round = v.style(ui.Style { pad: ui.Insets.xy(3.0, 4.0) })
+    v.col(c.agent, ui.Box { style: round }) { mut v =>
+        let st = v.style(ui.Style {
+            radius: 5.0
+            border_w: 1.0
+            pad: ui.Insets.xy(5.0, 0.0)
+            border: .Some(if flipped is .Some(_) { rgb(BLUE) } else { ui.Color.clear() })
+            bg: .Some(if flipped is .Some(_) { rgb(0x2E2E33) } else { ui.Color.clear() })
+            hover_bg: .Some(if c.switchable { rgb(0x2E2E33) } else { ui.Color.clear() })
+        })
+        v.row("cell", ui.Box { h: .Fixed(24.0), align: .Center, gap: 6.0, style: st }) { mut v =>
+            let empty = (c.start is .Off || c.start is .Missing) && flipped is .None
+            let dot = v.style(ui.Style {
+                radius: if ink == AMBER { 1.0 } else { 4.0 }
+                border_w: 1.5
+                border: .Some(if empty { ui.Color.clear() } else { rgb(ink) })
+                bg: .Some(if filled { rgb(ink) } else { ui.Color.clear() })
+            })
+            v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: dot })
+            word(mut v, "word", label, 13.0, ui.FACE_REGULAR, ink)
+        }
+        if c.switchable { v.on_click(.Press { skill: k.name.clone(), agent: c.agent.clone() }) }
+    }
+}
+
+priv fn legend(mut v: ui.View<Msg>) {
+    v.grid("legend", ui.Box { gap: 6.0 }, [ui.GridTrack.Fr(1.0), ui.GridTrack.Fr(1.0)]) { mut v =>
+        for i in 0..4u64 {
+            let (name, ink, text) = match i {
+                0 => ("Auto", INK, "the agent may start it by itself")
+                1 => ("Auto", AMBER, "marked manual, but this agent ignores that")
+                2 => ("Manual", INK, "only when you type its name")
+                _ => ("None", INK, "not in a folder that agent reads")
+            }
+            v.row_ix(i, ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                word(mut v, "name", name, 12.0, ui.FACE_MEDIUM, ink)
+                word(mut v, "text", text, 12.0, ui.FACE_REGULAR, DIM)
+            }
+        }
+    }
+}
+
+/// The bar that says how many switches are waiting.
+pub fn pending(a: App, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { radius: 8.0, border_w: 1.0, border: .Some(rgb(EDGE)), bg: .Some(rgb(PANEL)), pad: ui.Insets.xy(14.0, 12.0) })
+    v.row("pending", ui.Box { style: st, gap: 8.0, align: .Center }) { mut v =>
+        word(mut v, "count", if a.flips.len() == 1 { "1 change ready." } else { "${a.flips.len()} changes ready." }, 13.0, ui.FACE_SEMIBOLD, INK)
+        word(mut v, "note", "Nothing is written yet.", 13.0, ui.FACE_REGULAR, DIM)
+        v.spacer("gap", .Fill, .Fixed(1.0))
+        button(mut v, "discard", "Discard", .Quiet, .Discard)
+    }
+}

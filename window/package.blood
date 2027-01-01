@@ -1,0 +1,13 @@
+/// The window. It runs the `aluco` command for every fact and every change, and has none of its
+/// own, so trouble here can't stop the command.
+Package {
+    name: "aluco_window"
+    version: "0.1.0"
+    entry: "aluco_window.main"
+    caps: [.Fs, .Env, .Process, .Stdio, .Clock, .Net]
+    deps: [
+        Dep { name: "aluco" },
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true },
+    ]
+}
