@@ -1,9 +1,12 @@
 /// The grid: every skill, and how it starts in each agent.
 namespace aluco_window
 
-priv const GRID_SHARES: [ui.GridTrack; 8] = [
-    .Fr { n: 1.5 }, .Fixed { pt: 76.0 }, .Fixed { pt: 76.0 }, .Fixed { pt: 76.0 }, .Fixed { pt: 76.0 }, .Fixed { pt: 76.0 }, .Fr { n: 1.2 }, .Fr { n: 1.0 },
-]
+/// The skill's name gets whatever room is left, because names that start alike need their ends.
+priv fn grid_shares(mut v: ui.View<Msg>) -> [ui.GridTrack; 8] {
+    let tight = is_narrow(mut v)
+    let c = ui.GridTrack.Fixed(if tight { 74.0 } else { 76.0 })
+    [.Fr(1.0), c, c, c, c, c, .Fixed(if tight { 84.0 } else { 136.0 }), .Fixed(if tight { 96.0 } else { 116.0 })]
+}
 
 pub fn skills_page(a: App, mut v: ui.View<Msg>) {
     heading(mut v, "Skills", "What each agent loads on ${if a.machine == "" { "this machine" } else { a.machine.clone() }}. Click a cell to switch a skill on or off.") { mut v =>
@@ -23,14 +26,16 @@ pub fn skills_page(a: App, mut v: ui.View<Msg>) {
     if st.skills.len() == 0 { first_run(mut v); return }
     let frame = framed(mut v)
     let wanted = a.find.trim().lower()
+    let shares = grid_shares(mut v)
+    let tight = is_narrow(mut v)
     v.col("grid", ui.Box { style: frame }) { mut v =>
-        header_row(mut v, ["Skill", "Claude", "Codex", "agy", "Grok", "craze", "Installed by", "Version"], GRID_SHARES)
+        header_row(mut v, ["Skill", "Claude", "Codex", "agy", "Grok", "craze", if tight { "From" } else { "Installed by" }, "Version"], shares)
         let any = false
         for k in st.skills {
             if !a.filter.keeps(k) || !k.name.lower().contains(wanted) { continue }
             if any { rule(mut v, "line ${k.name}") }
             any = true
-            skill_line(a, k, mut v)
+            skill_line(a, k, shares, tight, mut v)
         }
         if !any { cell_text(mut v, "none", "No skill matches.", ui.FACE_REGULAR, DIM) }
     }
@@ -73,12 +78,12 @@ priv fn filters(a: App, st: aluco.Status, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn skill_line(a: App, k: aluco.Skill, mut v: ui.View<Msg>) {
-    table_row(mut v, k.name, GRID_SHARES) { mut v =>
+priv fn skill_line(a: App, k: aluco.Skill, shares: [ui.GridTrack; 8], tight: bool, mut v: ui.View<Msg>) {
+    table_row(mut v, k.name, shares) { mut v =>
         let st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(rgb(INK)), hover_color: .Some(rgb(BLUE)), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(12.0, 6.0) })
         v.button_box("open", k.name, .Fill, .Fixed(32.0), st, .Open { skill: k.name.clone() })
         for c in k.cells { cell(a, k, c, mut v) }
-        cell_text(mut v, "by", by_word(k), ui.FACE_REGULAR, DIM)
+        cell_text(mut v, "by", if tight && k.installer is .Npx { "npx" } else { by_word(k) }, ui.FACE_REGULAR, DIM)
         cell_text(mut v, "version", fresh_short(k), ui.FACE_REGULAR, fresh_color(k.freshness))
     }
 }

@@ -7,6 +7,7 @@
 ///   {"do": "click", "x": 10, "y": 20}       a press and release there
 ///   {"do": "scroll", "x": .., "y": .., "by": 200}
 ///   {"do": "type", "text": "gau"}           typing, into whatever has the focus
+///   {"do": "resize", "x": 960, "y": 800}    the size a tiling desktop would give it
 ///   {"do": "shot", "path": "/abs/file.png"}
 namespace aluco_window
 
@@ -71,6 +72,11 @@ priv fn perform(q: Request, mut r: ui.app.Runner<Win, Msg>, a: App) -> Reply nee
         let _ = r.with_window(.Main) { mut w =>
             let _ = w.post_event(ui.engine.EV_MOVE, 0, x, y)
             let _ = w.post_event(ui.engine.EV_SCROLL, 0, 0, (q.by * -16.0).to_i32())
+        }
+    } else if q.r#do == "resize" {
+        let _ = r.with_window(.Main) { mut w =>
+            w.set_logical_size(q.x.to_u32(), q.y.to_u32())
+            let _ = w.post_event(ui.engine.EV_RESIZE, 0, x, y)
         }
     } else if q.r#do == "shot" {
         let done = false

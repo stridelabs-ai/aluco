@@ -11,6 +11,7 @@ import time
 
 import pytest
 
+from home import REPO
 from try_machine import build
 from window import WINDOW, Window
 
@@ -43,6 +44,21 @@ def test_every_page_opens_and_fits_a_narrow_window(busy):
             w.click(page)
             w.see(sign)
             assert [n for n in w.nodes() if n.x + n.w > 961] == [], page
+
+
+def test_a_tiling_desktop_resizes_it(busy):
+    """Hyprland and sway halve a window when a second one opens, and nobody presses anything."""
+    with Window(busy, width=1500) as w:
+        w.see("gauntlet")
+        w.ask(do="resize", x=960, y=800)
+        w.wait_for(lambda: w.find("From"), "the narrow layout")
+        assert [n for n in w.nodes() if n.x + n.w > 961] == []
+        w.ask(do="resize", x=1500, y=800)
+        w.see("Installed by")
+    # Asking the window anything draws it again, so this can't catch a page that wouldn't have
+    # done so by itself. Only `width()` does that; `vp()` doesn't.
+    for f in (REPO / "window").glob("*.blood"):
+        assert ".vp()" not in f.read_text(), f.name
 
 
 def test_filters_and_find(busy):
