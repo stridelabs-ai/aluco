@@ -12,7 +12,7 @@ from home import Home
 
 def build(path: Path, home: Home | None = None) -> Home:
     """A busy machine: every state the grid, Updates, Problems and Installers can show."""
-    home = home or Home(path=path, bait=path.parent)
+    home = home or Home(path=path, bait=path / "elsewhere/home")
     home.agents()
     mine = ["gauntlet", "watch-pr", "release", "merge-pr", "deploy-build", "discovery"]
     for name in mine:
@@ -35,6 +35,13 @@ def build(path: Path, home: Home | None = None) -> Home:
         **{n.replace("-", "_"): "up_to_date" for n in mine} | {"gauntlet": "outdated", "watch_pr": "outdated"},
         shed="outdated", frontend_design="outdated", web_design_guidelines="up_to_date", find_skills="failed", roost_tips="up_to_date",
     )
+    for name, source, more in [
+        ("gauntlet", "charliek/agent-skills", "Ask for a second review when the first one finds something serious.\nStop when two reviews in a row find nothing.\n"),
+        ("watch-pr", "charliek/agent-skills", "Answer a review comment on its own thread.\n"),
+        ("shed", "charliek/shed", "Name the machine after the branch.\n"),
+        ("frontend-design", "anthropics/skills", "Pick one typeface and stay with it.\n"),
+    ]:
+        home.release(source, name, f"{'Read the brief first.' if name in mine else 'Do the thing.'}\n{more}", ABOUT[name])
     home.cli("craze", "0.8.0")
     home.cli("parcel", "0.3.0")
     home.cli("prox", "0.5.0")

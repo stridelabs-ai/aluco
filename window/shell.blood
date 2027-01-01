@@ -9,7 +9,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         let pad = v.style(ui.Style { pad: ui.Insets { left: edge, top: 24.0, right: edge, bottom: 28.0 } })
         v.scroll("page", ui.Box { h: .Fill, gap: 20.0, style: pad }) { mut v =>
             if a.trouble != "" { trouble_line(a, mut v) }
-            if a.status is .Some(st) { if st.kept && !(a.page is .Machines) { kept_line(st, a.now, mut v) } }
+            if a.status is .Some(st) { if st.kept && !(a.page is .Machines) && !(a.page is .Review) { kept_line(st, a.now, mut v) } }
             match a.page {
                 .Skills => skills_page(a, mut v)
                 .Skill => skill_page(a, mut v)
@@ -17,6 +17,8 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
                 .Problems => problems_page(a, mut v)
                 .Installers => installers_page(a, mut v)
                 .Machines => machines_page(a, mut v)
+                .History => history_page(a, mut v)
+                .Review => review_page(a, mut v)
             }
         }
     }
@@ -59,6 +61,7 @@ priv fn side(a: App, mut v: ui.View<Msg>) {
             place(mut v, "Problems", problems, a.page is .Problems, .Problems)
             place(mut v, "Installers", "", a.page is .Installers, .Installers)
             place(mut v, "Machines", if a.machines_read { "${a.machines.len() + 1}" } else { "" }, a.page is .Machines, .Machines)
+            place(mut v, "History", "", a.page is .History, .History)
         }
         if a.status is .Some(st) {
             v.col("agents", ui.Box { gap: 8.0, style: inset }) { mut v =>

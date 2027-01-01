@@ -189,3 +189,19 @@ pub fn text_field(mut v: ui.View<Msg>, key: str, label: str, value: str, width: 
     let st = v.style(ui.Style { radius: 6.0, border_w: 1.0, border: .Some(rgb(EDGE)), bg: .Some(rgb(PANEL)), color: .Some(rgb(if value == "" { DIM } else { INK })), font: ui.Font.sized(13.0, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 6.0) })
     v.field(key, label, value, ui.FieldSpec { w: .Fixed(width), h: .Fixed(32.0), style: st }, change)
 }
+
+/// A box to tick. `name` is what it means, for someone who can't see the row.
+pub fn tick(mut v: ui.View<Msg>, name: str, on: bool, move msg: Msg) {
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(11.0, ui.FACE_BOLD, .Center)
+        pad: ui.Insets.all(0.0)
+        radius: 4.0
+        border_w: 1.0
+        color: .Some(rgb(BACK))
+        bg: .Some(if on { rgb(INK) } else { rgb(PANEL) })
+        border: .Some(if on { rgb(INK) } else { rgb(EDGE) })
+        hover_bg: .Some(if on { rgb(DIM) } else { rgb(LINE) })
+    })
+    v.button_box(name, if on { "✓" } else { "" }, .Fixed(16.0), .Fixed(16.0), st, move msg)
+    v.describe_label(name)
+}

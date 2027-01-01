@@ -181,12 +181,12 @@ class Home:
         }
         self.file(".local/bin/npx", FAKE_NPX.read_text().replace("SETUP: dict = {}", f"SETUP: dict = {setup!r}"), 0o755)
 
-    def release(self, source: str, name: str, body: str) -> None:
+    def release(self, source: str, name: str, body: str, about: str = "") -> None:
         """A newer copy of a published skill."""
         repo = self.bait.parent / "github" / source
         f = repo / "skills" / name / "SKILL.md"
         f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(f"---\nname: {name}\ndescription: What {name} does.\n---\n\n{body}")
+        f.write_text(f"---\nname: {name}\ndescription: {about or f'What {name} does.'}\n---\n\n{body}")
         git(repo, "add", "-A", "-f")
         git(repo, "commit", "-q", "-m", "Release")
 

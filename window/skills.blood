@@ -6,7 +6,8 @@ priv const GRID_SHARES: [ui.GridTrack; 8] = [
 ]
 
 pub fn skills_page(a: App, mut v: ui.View<Msg>) {
-    heading(mut v, "Skills", "What each agent loads on this machine. Click a cell to switch a skill on or off.") { mut v =>
+    heading(mut v, "Skills", "What each agent loads on ${if a.machine == "" { "this machine" } else { a.machine.clone() }}. Click a cell to switch a skill on or off.") { mut v =>
+        button(mut v, "add", "Add skills", .Quiet, .Go { page: .Installers })
         button(mut v, "check", if a.is_busy(.Check) { "Checking…" } else { "Check for updates" }, .Plain, .Check)
     }
     let .Some(st) = a.status else {
@@ -19,6 +20,7 @@ pub fn skills_page(a: App, mut v: ui.View<Msg>) {
         word(mut v, "find-label", "Find", 13.0, ui.FACE_REGULAR, DIM)
         text_field(mut v, "find", "Skill name", a.find, 200.0) { move text => .Find { text } }
     }
+    if st.skills.len() == 0 { first_run(mut v); return }
     let frame = framed(mut v)
     let wanted = a.find.trim().lower()
     v.col("grid", ui.Box { style: frame }) { mut v =>
@@ -30,10 +32,19 @@ pub fn skills_page(a: App, mut v: ui.View<Msg>) {
             any = true
             skill_line(a, k, mut v)
         }
-        if !any { cell_text(mut v, "none", if st.skills.len() == 0 { "No skills are installed here yet." } else { "No skill matches." }, ui.FACE_REGULAR, DIM) }
+        if !any { cell_text(mut v, "none", "No skill matches.", ui.FACE_REGULAR, DIM) }
     }
     legend(mut v)
     if a.flips.len() > 0 { pending(a, mut v) }
+}
+
+/// What a machine with no skills shows instead of an empty grid.
+priv fn first_run(mut v: ui.View<Msg>) {
+    let st = card(mut v)
+    v.col("first", ui.Box { style: st, gap: 12.0 }) { mut v =>
+        section(mut v, "words", "No skills are installed here yet", "Add the ones your CLIs bring, or some from a GitHub repo. You see every file before anything is written.")
+        v.row("buttons", ui.Box {}) { mut v => button(mut v, "add", "Choose what to add", .Main, .Go { page: .Installers }) }
+    }
 }
 
 priv fn filters(a: App, st: aluco.Status, mut v: ui.View<Msg>) {
@@ -137,5 +148,6 @@ pub fn pending(a: App, mut v: ui.View<Msg>) {
         word(mut v, "note", "Nothing is written yet.", 13.0, ui.FACE_REGULAR, DIM)
         v.spacer("gap", .Fill, .Fixed(1.0))
         button(mut v, "discard", "Discard", .Quiet, .Discard)
+        button(mut v, "preview", "Preview changes", .Main, .Look { machine: a.machine.clone(), words: a.flip_words() })
     }
 }

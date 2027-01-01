@@ -1,0 +1,113 @@
+/// A change before it's made, and how it went. Nothing is written until the button here is pressed.
+namespace aluco_window
+
+priv const RESULT_SHARES: [ui.GridTrack; 4] = [.Fr { n: 1.6 }, .Fixed { pt: 90.0 }, .Fr { n: 3.0 }, .Fixed { pt: 90.0 }]
+/// The most lines of one file to draw. The rest are counted.
+priv const LINES_SHOWN: u64 = 400
+
+pub fn review_page(a: App, mut v: ui.View<Msg>) {
+    let .Some(r) = a.review else { return }
+    let here = if r.machine == "" { "" } else { " on ${r.machine}" }
+    if r.done is .Some(c) { result(a, r, c, here, mut v); return }
+    let .Some(pre) = r.preview else {
+        heading(mut v, "Working out what would change$here", "Updates are tried in an empty folder first, so this can take a few seconds. Nothing is written.") { mut v => button(mut v, "cancel", "Cancel", .Quiet, .CloseReview) }
+        return
+    }
+    let busy = a.is_busy(.Apply)
+    heading(mut v, "${pre.title}$here", if pre.empty { "Nothing would change, for the reasons below." } else { "Nothing is written yet. This is everything that would change." }) { mut v =>
+        if pre.empty { button(mut v, "close", "Close", .Plain, .CloseReview) } else if !busy { button(mut v, "cancel", "Cancel", .Quiet, .CloseReview) }
+        if !pre.empty { button(mut v, "apply", if busy { "Working…" } else { "Go ahead" }, .Main, .Apply) }
+    }
+    for i in 0..pre.edits.len() {
+        let e = pre.edits[i]
+        v.col_ix(i, ui.Box { gap: 8.0 }) { mut v =>
+            section(mut v, "title", e.file, if e.what.len() == 1 && e.what[0] == e.file { "" } else { std.text.join(e.what, "; ") })
+            diff_box(e.lines, mut v)
+        }
+    }
+    for k in pre.skills { reading(a, k, mut v) }
+    if pre.moves.len() > 0 {
+        let st = card(mut v)
+        v.col("moves", ui.Box { style: st, gap: 6.0 }) { mut v => for i in 0..pre.moves.len() { para(mut v, "m$i", pre.moves[i], 13.0, INK) } }
+    }
+    if pre.left_out.len() > 0 {
+        v.col("left", ui.Box { gap: 6.0 }) { mut v =>
+            section(mut v, "title", "Left out", "")
+            for i in 0..pre.left_out.len() { para(mut v, "l$i", "${pre.left_out[i].what}: ${pre.left_out[i].why}", 13.0, DIM) }
+        }
+    }
+    for i in 0..pre.notes.len() { para(mut v, "note$i", pre.notes[i], 13.0, DIM) }
+}
+
+/// One skill that would be added, updated or put back, with the text that agents would read.
+priv fn reading(a: App, k: aluco.Reading, mut v: ui.View<Msg>) {
+    let st = card(mut v)
+    v.col("skill ${k.skill}", ui.Box { style: st, gap: 10.0 }) { mut v =>
+        v.row("top", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            word(mut v, "name", k.skill, 14.0, ui.FACE_SEMIBOLD, INK)
+            word(mut v, "summary", k.summary, 13.0, ui.FACE_REGULAR, DIM)
+            v.spacer("gap", .Fill, .Fixed(1.0))
+            if k.runs != "" { word(mut v, "runs", k.runs, 12.0, ui.FACE_MONO, DIM) }
+        }
+        if k.third_party { para(mut v, "third", "Third-party. This text tells your agents what to do, so read it first.", 13.0, AMBER) }
+        if k.warning != "" { para(mut v, "warning", "${k.warning}.", 13.0, AMBER) }
+        if k.files.len() == 0 { para(mut v, "same", "No file changes, only the version in its marker.", 13.0, DIM) }
+        for f in k.files {
+            let key = "${k.skill}/${f.path}"
+            let open = a.shown_lines.contains(key)
+            v.row("file ${f.path}", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                word(mut v, "path", f.path, 12.0, ui.FACE_MONO, INK)
+                if f.added > 0 { word(mut v, "added", "${f.added} added", 12.0, ui.FACE_REGULAR, GREEN) }
+                if f.removed > 0 { word(mut v, "removed", "${f.removed} removed", 12.0, ui.FACE_REGULAR, RED) }
+                v.spacer("gap", .Fill, .Fixed(1.0))
+                if f.binary { word(mut v, "binary", "Not text", 12.0, ui.FACE_REGULAR, DIM) }
+                else { small_button(mut v, "read", if open { "Hide" } else { "Read the changes" }, .Plain, .Lines { id: key }) }
+            }
+            if open { v.col("lines ${f.path}", ui.Box {}) { mut v => diff_box(f.lines, mut v) } }
+        }
+    }
+}
+
+priv fn diff_box(lines: [str], mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { radius: 8.0, border_w: 1.0, border: .Some(rgb(LINE)), bg: .Some(rgb(BACK)), pad: ui.Insets.xy(12.0, 8.0) })
+    v.col("diff", ui.Box { style: st, gap: 2.0 }) { mut v =>
+        for i in 0..lines.len() {
+            if i == LINES_SHOWN { mono(mut v, "more", "${lines.len() - i} more lines", DIM); break }
+            let l = lines[i]
+            let ink = if l.starts_with("+") { GREEN } else if l.starts_with("-") { RED } else { DIM }
+            if l.starts_with("@@") { if i > 0 { mono(mut v, "l$i", "…", DIM) } } else { mono(mut v, "l$i", l, ink) }
+        }
+    }
+}
+
+priv fn result(a: App, r: Review, c: aluco.Change, here: str, mut v: ui.View<Msg>) {
+    let failed: u64 = 0
+    for x in c.results { if x.ended is .Failed { failed += 1 } }
+    let n = c.results.len()
+    let title = if failed == 0 { "Done$here" } else if failed == n { "That didn't work$here" } else { "${n - failed} of $n done$here" }
+    let about = if failed == 0 { "${c.title}. Start new agent sessions to be sure they notice." } else { "What failed is back as it was, and still works." }
+    heading(mut v, title, about) { mut v =>
+        if failed < n && c.undoes == "" { button(mut v, "undo", if n == 1 { "Undo" } else { "Undo all" }, .Plain, .Look { machine: r.machine.clone(), words: ["undo", c.id.clone()] }) }
+        button(mut v, "done", "Close", .Plain, .CloseReview)
+    }
+    let frame = framed(mut v)
+    v.col("results", ui.Box { style: frame }) { mut v =>
+        header_row(mut v, ["What", "Result", "", ""], RESULT_SHARES)
+        for i in 0..n {
+            let x = c.results[i]
+            if i > 0 { rule(mut v, "line $i") }
+            table_row(mut v, "$i ${x.what}", RESULT_SHARES) { mut v =>
+                cell_text(mut v, "what", x.what, ui.FACE_MEDIUM, INK)
+                cell_text(mut v, "ended", if x.ended is .Done { "Done" } else { "Failed" }, ui.FACE_REGULAR, if x.ended is .Done { GREEN } else { RED })
+                cell_text(mut v, "detail", x.detail, ui.FACE_REGULAR, DIM)
+                let room = v.style(ui.Style { pad: ui.Insets.xy(10.0, 4.0) })
+                v.row("undo", ui.Box { justify: .End, style: room }) { mut v =>
+                    let own = false
+                    for k in c.kept { if k.of == x.what { own = true } }
+                    if own && n > 1 && x.ended is .Done && c.undoes == "" { small_button(mut v, "undo", "Undo", .Plain, .Look { machine: r.machine.clone(), words: ["undo", c.id.clone(), x.what.clone()] }) }
+                }
+            }
+        }
+    }
+    para(mut v, "kept", "Saved copies are kept for ${aluco.KEEP_DAYS} days. History lists them.", 12.0, DIM)
+}

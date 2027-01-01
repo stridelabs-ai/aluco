@@ -5,7 +5,7 @@ priv const CLI_SHARES: [ui.GridTrack; 6] = [.Fr { n: 1.3 }, .Fr { n: 1.4 }, .Fr 
 priv const NPX_SHARES: [ui.GridTrack; 3] = [.Fr { n: 2.6 }, .Fr { n: 0.8 }, .Fr { n: 2.6 }]
 
 pub fn installers_page(a: App, mut v: ui.View<Msg>) {
-    heading(mut v, "Installers", "Each skill is updated by whatever installed it. This page shows who that is.") { mut v => let _ = v.scope_id() }
+    heading(mut v, "Installers", "Each skill is updated by whatever installed it. This page shows who that is, and adds more.") { mut v => let _ = v.scope_id() }
     let .Some(st) = a.status else { return }
     section(mut v, "clis-title", "Your CLIs", "Found by the marker file that each CLI leaves in the skills it installs.")
     let frame = framed(mut v)
@@ -32,7 +32,8 @@ pub fn installers_page(a: App, mut v: ui.View<Msg>) {
                         .Unchecked => ("Not checked", DIM)
                         _ => ("Can't tell", DIM)
                     }
-                    badge(mut v, "badge", text, ink)
+                    if t.skills.len() == 0 && t.path != "" { small_button(mut v, "add", "Add its skills", .Plain, .Look { machine: a.machine.clone(), words: ["change", "cli:${t.name}"] }) }
+                    else { badge(mut v, "badge", text, ink) }
                 }
             }
         }
@@ -56,6 +57,13 @@ pub fn installers_page(a: App, mut v: ui.View<Msg>) {
                 let pad = v.style(ui.Style { pad: ui.Insets.xy(6.0, 6.0) })
                 v.col("state", ui.Box { style: pad }) { mut v => badge(mut v, "badge", text, ink) }
             }
+        }
+        rule(mut v, "add-line")
+        let room = v.style(ui.Style { pad: ui.Insets.all(12.0) })
+        v.row("add", ui.Box { gap: 8.0, align: .Center, style: room }) { mut v =>
+            word(mut v, "label", "Add from GitHub", 13.0, ui.FACE_REGULAR, DIM)
+            text_field(mut v, "source", "owner/repo, then skill names", a.new_source, 300.0) { move text => .NewSource { text } }
+            button(mut v, "add", "Preview", .Plain, .AddSource)
         }
     }
 }

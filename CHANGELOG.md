@@ -6,9 +6,12 @@
   what's wrong, and what's behind. Each takes `--json`, and `--root DIR` to work on a throwaway
   home folder.
 - A window (`aluco app`) with five pages: the grid of skills and agents, one skill, updates,
-  problems and installers. It shows what the command says and changes nothing yet.
+  problems and installers.
 - Other Linux machines over SSH: `aluco machines` lists them, sets Aluco up on one without a
   password, and shows what one had when it can't be reached. `-m NAME` runs a command there, and
   `aluco compare NAME` says what differs and what would match it. The window has a page for this.
 - Skills installed from GitHub no longer read as edited when nothing changed. `npx skills` records
   Git's number for those, not its own.
+- Changes: turn skills on or off in each agent, update them, add them from GitHub or from a CLI,
+  share one with every agent, and remove a stray link. Each shows everything it would write first
+  and asks, here or on another machine. `aluco undo` takes back any of them for 30 days.

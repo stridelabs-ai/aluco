@@ -3,7 +3,7 @@
 namespace aluco_window
 
 @derive(Copy, Eq)
-pub enum Page { Skills, Skill, Updates, Problems, Installers, Machines }
+pub enum Page { Skills, Skill, Updates, Problems, Installers, Machines, History, Review }
 
 @derive(Copy, Eq)
 pub enum Filter { All, Updates, Problem, ThirdParty }
@@ -18,7 +18,7 @@ pub struct Flip {
 
 /// What an answer from the command is for.
 @derive(Copy, Eq)
-pub enum For { Status, Check, Machines, Compare, Edit }
+pub enum For { Status, Check, Machines, Compare, Edit, History, Preview, Apply, Hide }
 
 /// A command to run: `aluco --json <args>`, on `machine` when it isn't this one.
 pub struct Ask {
@@ -32,6 +32,17 @@ pub struct Ask {
 pub struct Running {
     pub goal: For
     pub machine: str = ""
+}
+
+/// A change being looked at, made, or just made.
+pub struct Review {
+    pub machine: str
+    /// What `aluco` was asked, before `--apply`.
+    pub words: Vec<str>
+    pub preview: Option<aluco.Preview> = .None
+    pub done: Option<aluco.Change> = .None
+    /// Where to go back to.
+    pub from: Page = .Skills
 }
 
 pub enum Msg {
@@ -61,6 +72,15 @@ pub enum Msg {
     ReallySetUp
     NotNow
     OnPurpose { skill: str, keep: bool }
+    /// Tick or untick one change in a list.
+    Toggle { step: str }
+    /// Ask what a change would do on a machine.
+    Look { machine: str, words: Vec<str> }
+    Apply
+    CloseReview
+    Ignore { id: str, undo: bool }
+    NewSource { text: str }
+    AddSource
     Tick
     Control
     Close
@@ -84,6 +104,11 @@ pub struct App {
     pub new_name: str = ""
     pub setting_up: str = ""
     pub flips: Vec<Flip> = []
+    /// Changes whose tick isn't what the list starts with.
+    pub ticks: Vec<str> = []
+    pub review: Option<Review> = .None
+    pub changes: Option<Vec<aluco.Change>> = .None
+    pub new_source: str = ""
     /// Problems whose lines are open.
     pub shown_lines: Vec<str> = []
     /// Commands waiting to start, and what the running ones are for.
@@ -110,13 +135,20 @@ pub fn App.start(sandbox: str) -> App {
 
 /// Leaves a command for the main loop. What it's about decides where it runs: reading goes to the
 /// machine on show, and your list of machines stays here.
-pub fn App.ask(mut a: App, args: Vec<str>, goal: For) {
-    a.asks.push(Ask { args: args.clone(), goal, machine: if goal is .Status || goal is .Check { a.machine.clone() } else { "" } })
+pub fn App.ask(mut a: App, args: Vec<str>, goal: For) { a.asks.push(Ask { args: args.clone(), goal, machine: a.place_of(goal) }) }
+
+/// The machine that answers this kind of question.
+priv fn App.place_of(a: App, goal: For) -> str {
+    match goal {
+        .Status | .Check | .History | .Hide => a.machine.clone()
+        .Preview | .Apply => match a.review { .Some(r) => r.machine.clone(), .None => "" }
+        _ => ""
+    }
 }
 
 /// Whether an answer of this kind is still on its way for what's on show.
 pub fn App.is_busy(a: App, goal: For) -> bool {
-    let machine = if goal is .Status || goal is .Check { a.machine.clone() } else { "" }
+    let machine = a.place_of(goal)
     for x in a.running { if x.goal == goal && x.machine == machine { return true } }
     for x in a.asks { if x.goal == goal && x.machine == machine { return true } }
     false
@@ -124,7 +156,10 @@ pub fn App.is_busy(a: App, goal: For) -> bool {
 
 pub fn App.update(mut a: App, move msg: Msg) {
     match move msg {
-        .Go { page } => a.page = page
+        .Go { page } => {
+            a.page = page
+            if page is .History { a.changes = .None; a.ask(["history"], .History) }
+        }
         .Open { skill } => { a.skill = skill; a.page = .Skill }
         .Pick { filter } => a.filter = filter
         .Find { text } => a.find = text
@@ -147,26 +182,83 @@ pub fn App.update(mut a: App, move msg: Msg) {
             a.status = .None
             a.trouble = ""
             a.flips.clear()
+            a.ticks.clear()
             a.find = ""
             a.ask(["status"], .Status)
         }
         .Beside { machine } => {
             a.beside = if a.beside == machine { "" } else { machine }
             a.round = false
+            a.ticks.clear()
             a.compare()
         }
-        .TurnRound => { a.round = !a.round; a.compare() }
+        .TurnRound => { a.round = !a.round; a.ticks.clear(); a.compare() }
         .AskMachines => if !a.is_busy(.Machines) { a.ask(["machines"], .Machines) }
         .NewName { text } => a.new_name = text
         .AddMachine => if a.new_name.trim() != "" { a.ask(["machines", "add", a.new_name.trim()], .Edit) }
         .SetUp { machine } => a.setting_up = machine
         .NotNow => a.setting_up = ""
         .ReallySetUp => if !a.is_busy(.Edit) { a.ask(["machines", "setup", a.setting_up.clone(), "--yes"], .Edit) }
+        .Toggle { step } => if a.ticks.contains(step) { a.ticks.retain { x => x != step } } else { a.ticks.push(step) }
+        .Look { machine, words } => {
+            let from = if a.page is .Review { match a.review { .Some(r) => r.from, .None => Page.Skills } } else { a.page }
+            a.review = .Some(Review { machine, words: words.clone(), from })
+            a.page = .Review
+            a.shown_lines.clear()
+            a.ask(words, .Preview)
+        }
+        .Apply => a.go_ahead()
+        .CloseReview => a.close_review()
+        .Ignore { id, undo } => { let args: Vec<str> = ["ignore", id]; if undo { args.push("--undo") }; a.ask(args, .Hide) }
+        .NewSource { text } => a.new_source = text
+        .AddSource => {
+            let words: Vec<str> = ["add"]
+            for w in a.new_source.split(" ") { if w.trim() != "" { words.push(w.trim()) } }
+            if words.len() > 1 { let machine = a.machine.clone(); a.update(.Look { machine, words }) }
+        }
         .OnPurpose { skill, keep } => a.ask(["compare", a.beside.clone(), if keep { "--keep" } else { "--unkeep" }, skill], .Edit)
         .Tick => {}
         .Control => a.control = true
         .Close => a.quit = true
     }
+}
+
+/// The steps for the switches waiting on show.
+pub fn App.flip_words(a: App) -> Vec<str> {
+    let out: Vec<str> = ["change"]
+    for f in a.flips { out.push("${if f.on { "on" } else { "off" }}:${f.agent}:${f.skill}") }
+    out
+}
+
+/// Whether a change in a list is ticked. `from` is how the list starts.
+pub fn App.ticked(a: App, step: str, from: bool) -> bool { a.ticks.contains(step) != from }
+
+priv fn App.go_ahead(mut a: App) {
+    if a.is_busy(.Apply) { return }
+    let .Some(r) = a.review else { return }
+    let .Some(pre) = r.preview else { return }
+    if pre.empty || r.done is .Some(_) { return }
+    let args = r.words.clone()
+    args.push("--apply")
+    args.push(pre.id.clone())
+    a.ask(args, .Apply)
+}
+
+priv fn App.close_review(mut a: App) {
+    if a.is_busy(.Apply) { return }
+    let .Some(r) = a.review else { return }
+    a.page = r.from
+    let changed = r.done is .Some(_)
+    let machine = r.machine.clone()
+    a.review = .None
+    a.shown_lines.clear()
+    if !changed { return }
+    a.flips.clear()
+    a.ticks.clear()
+    if machine == a.machine { a.ask(["status"], .Status) }
+    if machine != "" || a.beside != "" { a.ask(["machines"], .Machines) }
+    if a.beside != "" { a.compare() }
+    if a.page is .History { a.ask(["history"], .History) }
 }
 
 priv fn App.compare(mut a: App) {
@@ -200,9 +292,19 @@ pub fn App.flipped(a: App, skill: str, agent: str) -> Option<bool> {
 priv fn App.answer(mut a: App, goal: For, machine: str, text: str, ok: bool) {
     a.running.retain { g => !(g.goal == goal && g.machine == machine) }
     // Someone moved on to another machine while this one was still answering.
-    if (goal is .Status || goal is .Check) && machine != a.machine { return }
+    if (goal is .Status || goal is .Check || goal is .History || goal is .Hide) && machine != a.machine { return }
+    // Part of a change can fail while the rest went well, so its own report comes first.
+    if goal is .Apply {
+        let c = std.json.decode<aluco.Change>(text) catch { std.json.Bad { .. } => aluco.Change {} }
+        if c.id != "" {
+            let was = std.mem.take(mut a.review)
+            a.review = match move was { .Some(r) => .Some(Review { done: .Some(c), ..r }), .None => .None }
+            return
+        }
+    }
     if !ok {
         a.trouble = trouble_in(text)
+        if goal is .Preview || goal is .Apply { a.close_review() }
         if goal is .Edit { a.setting_up = "" }
         return
     }
@@ -211,6 +313,14 @@ priv fn App.answer(mut a: App, goal: For, machine: str, text: str, ok: bool) {
             .Status | .Check => a.status = .Some(std.json.decode<aluco.Status>(text)?)
             .Machines => { a.machines = std.json.decode<Vec<aluco.MachineRow>>(text)?; a.machines_read = true }
             .Compare => a.differences = .Some(std.json.decode<Vec<aluco.Difference>>(text)?)
+            .History => a.changes = .Some(std.json.decode<Vec<aluco.Change>>(text)?)
+            .Hide => a.ask(["status"], .Status)
+            .Apply => a.trouble = "The change may have been made, but the answer couldn't be read. History shows what happened"
+            .Preview => {
+                let pre = std.json.decode<aluco.Preview>(text)?
+                let was = std.mem.take(mut a.review)
+                a.review = match move was { .Some(r) => if r.done is .None { .Some(Review { preview: .Some(pre), ..r }) } else { .Some(r) }, .None => .None }
+            }
             .Edit => {
                 a.new_name = ""
                 a.setting_up = ""
@@ -218,7 +328,7 @@ priv fn App.answer(mut a: App, goal: For, machine: str, text: str, ok: bool) {
                 if a.beside != "" { a.compare() }
             }
         }
-        a.trouble = ""
+        if !(goal is .Apply) { a.trouble = "" }
     } catch { std.json.Bad { .. } => a.trouble = "The aluco command gave an answer this window can't read. Is it from another version?" }
 }
 
