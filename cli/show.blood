@@ -129,7 +129,7 @@ pub fn problems_text(st: aluco.Status, all: bool) -> str {
             out.push("   Add ${p.remedy.file}:\n")
             for line in p.remedy.content.lines() { out.push("      $line\n") }
         }
-        if p.remedy.args.len() > 0 { out.push("   ${p.remedy.label}: aluco ${std.text.join(p.remedy.args, " ")}\n") }
+        if p.remedy.steps.len() > 0 { out.push("   ${p.remedy.label}: ${aluco.typed(p.remedy.steps)}\n") }
         out.push("   To hide this: aluco ignore ${p.id}\n")
     }
     if n == 0 { out.push("No problems found.\n") }

@@ -12,11 +12,14 @@ import os
 import shlex
 import shutil
 import subprocess
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 ALUCO = Path(os.environ.get("ALUCO_BIN", REPO / "build" / "aluco"))
+
+FAKE_NPX = REPO / "tests/fake_npx.py"
 
 AGENTS = ["claude", "codex", "agy", "grok", "craze"]
 
@@ -44,6 +47,15 @@ def folder_hash(folder: Path) -> str:
 def git(repo: Path, *args: str) -> str:
     who = ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"]
     return subprocess.run(["git", *who, "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def git_hash(folder: Path) -> str:
+    """The number Git gives a folder."""
+    with tempfile.TemporaryDirectory() as tmp:
+        shutil.copytree(folder, Path(tmp) / "x/skill")
+        git(Path(tmp) / "x", "init", "-q")
+        git(Path(tmp) / "x", "add", "-A", "-f")
+        return git(Path(tmp) / "x", "rev-parse", f"{git(Path(tmp) / 'x', 'write-tree')}:skill")
 
 
 @dataclass
@@ -160,14 +172,23 @@ class Home:
         )
         self.tool("git", f'case " $* " in *" ls-remote "*) ;; *) exec /usr/bin/git "$@";; esac\nfor last; do :; done\ncase "$last" in\n{cases}\n  *) echo "fatal: repository not found" >&2; exit 128;;\nesac')
 
-    def npx(self, **status: str) -> None:
-        """Stands in for `npx skills check`, as `name=status`."""
-        rows = [
-            {"name": n.replace("_", "-"), "scope": "global", "status": s, **({"error": "GitHub didn't answer"} if s == "failed" else {})}
-            for n, s in status.items()
-        ]
-        code = 1 if "outdated" in status.values() else 0
-        self.tool("npx", f"echo 'Checking skills'\ncat <<'JSON'\n{json.dumps(rows, indent=2)}\nJSON\nexit {code}")
+    def npx(self, moved: tuple[str, ...] = (), fails_for_real: tuple[str, ...] = (), **status: str) -> None:
+        """Stands in for `npx skills`. `name=status` is what its check says. A skill in
+        `fails_for_real` updates in a trial and then fails; one in `moved` comes out different."""
+        setup = {
+            "github": str(self.bait.parent / "github"), "home": str(self.path), "moved": moved, "fails_for_real": fails_for_real,
+            "status": {n.replace("_", "-"): s for n, s in status.items()},
+        }
+        self.file(".local/bin/npx", FAKE_NPX.read_text().replace("SETUP: dict = {}", f"SETUP: dict = {setup!r}"), 0o755)
+
+    def release(self, source: str, name: str, body: str) -> None:
+        """A newer copy of a published skill."""
+        repo = self.bait.parent / "github" / source
+        f = repo / "skills" / name / "SKILL.md"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(f"---\nname: {name}\ndescription: What {name} does.\n---\n\n{body}")
+        git(repo, "add", "-A", "-f")
+        git(repo, "commit", "-q", "-m", "Release")
 
     # -- running aluco -------------------------------------------------------------------------
 

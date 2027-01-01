@@ -1,0 +1,95 @@
+/// The changes Aluco can make, and how each is written as one word, so that a list of them can
+/// go over SSH, into the window or into the history.
+namespace aluco
+
+@derive(Eq)
+pub enum Step {
+    /// `off:codex:deploy`
+    Switch { agent: aluco.Agent, skill: str, on: bool }
+    /// `update:deploy`, by whatever installed it
+    Update { skill: str }
+    /// `add:deploy:owner/repo`, or `add:*:owner/repo` for all of them, through npx skills
+    Add { skill: str, source: str }
+    /// `cli:prox`, whose own `skill install` runs
+    Cli { name: str }
+    /// `share:deploy`, so that every agent finds it
+    Share { skill: str }
+    /// `unlink:~/.claude/skills/deploy`
+    Unlink { path: str }
+}
+
+pub struct StepError { pub message: str }
+
+pub fn Step.parse(text: str) -> aluco.Step fails { aluco.StepError } {
+    let (kind, rest) = halves(text)
+    if rest == "" { fail StepError { message: "$text isn't a change Aluco knows" } }
+    match kind {
+        "on" | "off" => {
+            let (who, skill) = halves(rest)
+            let agent = Agent.named(who) ?? { fail StepError { message: "No agent is called $who" } }
+            .Switch { agent, skill: plain(skill)?, on: kind == "on" }
+        }
+        "update" => .Update { skill: plain(rest)? }
+        "add" => {
+            let (skill, source) = halves(rest)
+            if source == "" || source.starts_with("-") { fail StepError { message: "Where should $skill come from?" } }
+            .Add { skill: if skill == "*" { skill } else { plain(skill)? }, source }
+        }
+        "cli" => .Cli { name: plain(rest)? }
+        "share" => .Share { skill: plain(rest)? }
+        "unlink" => .Unlink { path: rest }
+        _ => fail StepError { message: "$text isn't a change Aluco knows" }
+    }
+}
+
+/// What's before and after the first colon.
+priv fn halves(text: str) -> (str, str) {
+    let at = text.find(":") ?? { return (text.clone(), "") }
+    (text[0..at].clone(), text[at + 1..text.len()].clone())
+}
+
+/// A name that can't be taken for an option or a path by the tools it's handed to.
+priv fn plain(name: str) -> str fails { aluco.StepError } {
+    if name == "" || name.starts_with("-") || name.starts_with(".") || name.contains("/") || name.contains("\n") || name.contains("\0") {
+        fail StepError { message: "$name isn't a name Aluco can use" }
+    }
+    name.clone()
+}
+
+pub fn Step.text(s: aluco.Step) -> str {
+    match s {
+        .Switch { agent, skill, on } => "${if on { "on" } else { "off" }}:${agent.id()}:$skill"
+        .Update { skill } => "update:$skill"
+        .Add { skill, source } => "add:$skill:$source"
+        .Cli { name } => "cli:$name"
+        .Share { skill } => "share:$skill"
+        .Unlink { path } => "unlink:$path"
+    }
+}
+
+/// The command someone would type for these steps, when one command does them all.
+pub fn typed(steps: Vec<str>) -> str {
+    if steps.len() == 0 { return "" }
+    let verb = ""
+    let names: Vec<str> = []
+    let agents: Vec<str> = []
+    for text in steps {
+        let (v, n, a) = match Step.parse(text) catch { StepError { .. } => return "" } {
+            .Switch { agent, skill, on } => (if on { "on" } else { "off" }, skill, agent.id())
+            .Update { skill } => ("update", skill, "")
+            .Add { skill, source } => ("add $source", if skill == "*" { "" } else { skill }, "")
+            .Cli { name } => ("add --cli", name, "")
+            .Share { skill } => ("share", skill, "")
+            .Unlink { path } => ("unlink", path, "")
+        }
+        if verb != "" && verb != v { return "aluco change ${std.text.join(steps, " ")}" }
+        verb = v
+        if n != "" && !names.contains(n) { names.push(n) }
+        if a != "" && !agents.contains(a) { agents.push(a) }
+    }
+    if agents.len() > 0 && names.len() * agents.len() != steps.len() { return "aluco change ${std.text.join(steps, " ")}" }
+    let out = "aluco $verb"
+    for n in names { out.push(" $n") }
+    for a in agents { out.push(" --agent $a") }
+    out
+}

@@ -144,6 +144,8 @@ pub fn Place.child_env(p: aluco.Place, home: str) -> Vec<str> needs { std.sys.En
     // Git asks for nothing here. A private repo it can't read is reported, not waited for.
     out.push("GIT_TERMINAL_PROMPT=0")
     out.push("GIT_ASKPASS=true")
+    // A trial home would otherwise download npx's packages again each time.
+    if home != p.home { out.push("npm_config_cache=${under(p.home, ".npm")}") }
     out.push("HOME=$home")
     out.push("PATH=${p.search_path()}")
     out

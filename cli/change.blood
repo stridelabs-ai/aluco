@@ -1,0 +1,203 @@
+/// Every command that changes something goes the same way: show what would happen, ask, do it,
+/// and say how to take it back. On another machine, that machine works out its own preview.
+namespace aluco_cli
+
+/// What someone asked for, in the words that go over SSH.
+priv struct Wish {
+    words: Vec<str>
+    doing: Doing
+}
+
+/// Runs the verb if it's one that changes skills. Says whether it was.
+priv fn change(p: aluco.Place, cfg: aluco.Config, peer: Option<aluco.Peer>, a: Args) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Random } fails { Stop } {
+    let json = a.everywhere.json
+    let w = match a.verb {
+        .Off { skills, agent, doing } => switches(p, cfg, peer, skills, agent, false, doing)?
+        .On { skills, agent, doing } => switches(p, cfg, peer, skills, agent, true, doing)?
+        .Update { skills, all, doing } => {
+            let steps: Vec<str> = []
+            for s in skills { steps.push("update:$s") }
+            if all { for k in status_on(p, cfg, peer)?.skills { if can_update(k.freshness) { steps.push("update:${k.name}") } } }
+            if steps.len() == 0 { fail Stop { message: if all { "Nothing is behind. aluco updates checks again" } else { "Which skills? Name them, or pass --all" }, code: if all { 1 } else { 2 } } }
+            wish("change", steps, doing)
+        }
+        .Add { words, cli, doing } => {
+            let steps: Vec<str> = []
+            for c in cli { steps.push("cli:$c") }
+            if words.len() == 1 { steps.push("add:*:${words[0]}") }
+            for i in 1..words.len() { steps.push("add:${words[i]}:${words[0]}") }
+            if steps.len() == 0 { fail Stop { message: "Add what? For example: aluco add OWNER/REPO SKILL, or aluco add --cli NAME", code: 2 } }
+            wish("change", steps, doing)
+        }
+        .Share { skills, doing } => {
+            let steps: Vec<str> = []
+            for s in skills { steps.push("share:$s") }
+            if steps.len() == 0 { fail Stop { message: "Which skills?", code: 2 } }
+            wish("change", steps, doing)
+        }
+        .Unlink { path, doing } => wish("change", ["unlink:$path"], doing)
+        .Undo { words, doing } => wish("undo", words, doing)
+        .Change { steps, doing } => {
+            if steps.len() == 0 { fail Stop { message: "Which changes?", code: 2 } }
+            wish("change", steps, doing)
+        }
+        _ => return false
+    }
+    match peer {
+        .Some(m) => change_there(p, m, w, json)?
+        .None => change_here(p, cfg, w, json)?
+    }
+    true
+}
+
+priv fn wish(verb: str, rest: Vec<str>, doing: Doing) -> Wish {
+    let words: Vec<str> = [verb.clone()]
+    for r in rest { words.push(r.clone()) }
+    Wish { words, doing: Doing { yes: doing.yes, apply: doing.apply.clone() } }
+}
+
+priv fn status_on(p: aluco.Place, cfg: aluco.Config, peer: Option<aluco.Peer>) -> aluco.Status needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { Stop } {
+    let .Some(m) = peer else { return aluco.build_status(p, cfg, aluco.Scan.read(p), aluco.Checked.read(p), now()) }
+    let st = far_status(p, m, ["--json", "status"], 25)?
+    if st.kept { fail Stop { message: "${st.trouble}. Nothing is saved up for later, so try again when it's back" } }
+    st
+}
+
+/// One step for each agent. Without naming agents, the ones where it would make a difference.
+priv fn switches(p: aluco.Place, cfg: aluco.Config, peer: Option<aluco.Peer>, skills: Vec<str>, agents: Vec<str>, on: bool, doing: Doing) -> Wish needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { Stop } {
+    let verb = if on { "on" } else { "off" }
+    if skills.len() == 0 { fail Stop { message: "Which skills? For example: aluco $verb deploy --agent codex", code: 2 } }
+    let steps: Vec<str> = []
+    if agents.len() > 0 {
+        for s in skills { for a in agents { steps.push("$verb:$a:$s") } }
+        return wish("change", steps, doing)
+    }
+    let st = status_on(p, cfg, peer)?
+    for s in skills {
+        let known = false
+        for k in st.skills {
+            if k.name != s { continue }
+            known = true
+            for c in k.cells { if c.switchable && (c.start is .Off) == on { steps.push("$verb:${c.agent}:$s") } }
+        }
+        if !known { fail Stop { message: "There's no skill called $s" } }
+    }
+    if steps.len() == 0 { fail Stop { message: "${if skills.len() == 1 { "It's" } else { "They're" }} $verb already in every agent that can switch ${if skills.len() == 1 { "it" } else { "them" }}" } }
+    wish("change", steps, doing)
+}
+
+/// Works out the change on this machine.
+priv fn plan_here(p: aluco.Place, cfg: aluco.Config, words: Vec<str>) -> (aluco.Work, Option<(aluco.Change, str)>) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Random } fails { Stop } {
+    let s = aluco.Scan.read(p)
+    let st = aluco.build_status(p, cfg, s, aluco.Checked.read(p), now())
+    let d = aluco.Desk { p: p.clone(), cfg: cfg.clone(), s, st }
+    if words[0] == "undo" {
+        let all = aluco.read_changes(p)
+        let id = words.get_cloned(1) ?? ""
+        let only = words.get_cloned(2) ?? ""
+        for c in all {
+            if (id == "" && !c.over && c.undoes == "") || c.id == id { return (d.plan_undo(c, only), .Some((c.clone(), only))) }
+        }
+        fail Stop { message: if id == "" { "There's nothing to undo" } else { "There's no change $id. aluco history lists them" } }
+    }
+    let steps: Vec<aluco.Step> = []
+    for i in 1..words.len() { steps.push(aluco.Step.parse(words[i]) catch { aluco.StepError { message } => fail Stop { message, code: 2 } }) }
+    (d.plan(steps), .None)
+}
+
+priv fn change_here(p: aluco.Place, cfg: aluco.Config, w: Wish, json: bool) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Random } fails { Stop } {
+    let (work, older) = plan_here(p, cfg, w.words)?
+    if !ready(work.preview, w.doing, json)? { return }
+    let done = work.apply(p, now()) catch { aluco.ApplyError { message } => fail Stop { message } }
+    if older is .Some(o) { aluco.note_undone(p, o.0, o.1, done) }
+    told(done, "", json)?
+}
+
+priv fn change_there(p: aluco.Place, m: aluco.Peer, w: Wish, json: bool) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Stop } {
+    let ask: Vec<str> = ["--json"]
+    for x in w.words { ask.push(x.clone()) }
+    let doing = Doing { yes: w.doing.yes, apply: w.doing.apply.clone() }
+    if doing.apply.is_none() {
+        let text = far_answer(p, m, ask, aluco.WORK_SECONDS)?
+        let pre = std.json.decode<aluco.Preview>(text) catch { std.json.Bad { .. } => fail Stop { message: "${m.name} gave an answer this aluco can't read. Set it up again with: aluco machines setup ${m.name}" } }
+        if !ready(pre, doing, json)? { return }
+        doing.apply = .Some(pre.id.clone())
+    }
+    ask.push("--apply")
+    ask.push(doing.apply ?? "")
+    let h = m.run(p, ask, aluco.WORK_SECONDS * 2)
+    let done = std.json.decode<aluco.Change>(h.out) catch { std.json.Bad { .. } => fail Stop { message: if h.reach is .Connected { far_trouble(m, h) } else { "${h.detail}. If the change had begun, aluco -m ${m.name} history shows it" } } }
+    if done.id == "" { fail Stop { message: far_trouble(m, h) } }
+    told(done, m.name, json)?
+}
+
+/// Shows the preview and finds out whether to go on.
+priv fn ready(pre: aluco.Preview, doing: Doing, json: bool) -> bool needs { std.sys.Stdio } fails { Stop } {
+    if doing.apply is .Some(id) {
+        if id != pre.id { fail Stop { message: aluco.CHANGED_SINCE.clone() } }
+        if pre.empty { fail Stop { message: "There's nothing to change" } }
+        return true
+    }
+    if json {
+        if doing.yes && !pre.empty { return true }
+        say("${std.json.encode(pre)}\n")
+        return false
+    }
+    say(preview_text(pre))
+    if pre.empty { return false }
+    if doing.yes { return true }
+    agreed("\nGo ahead?", false)?
+}
+
+/// Says how it went, and leaves with a failure when any part of it failed.
+priv fn told(c: aluco.Change, machine: str, json: bool) needs { std.sys.Stdio } fails { Stop } {
+    let failed: u64 = 0
+    for r in c.results { if r.ended is .Failed { failed += 1 } }
+    say(if json { "${std.json.encode(c)}\n" } else { change_text(c, machine) })
+    if failed > 0 { fail Stop { message: "" } }
+}
+
+pub fn preview_text(pre: aluco.Preview) -> str {
+    let out = "${pre.title}\n"
+    for e in pre.edits {
+        out.push("\n${e.file}\n")
+        for l in e.lines { if !l.starts_with("@@") { out.push("  $l\n") } }
+    }
+    for k in pre.skills {
+        out.push("\n${k.skill}: ${k.summary}${if k.third_party { " (third-party, so read it first)" } else { "" }}\n")
+        if k.runs != "" { out.push("  Runs: ${k.runs}\n") }
+        if k.warning != "" { out.push("  ${k.warning}.\n") }
+        for f in k.files { out.push("  ${f.path}: ${if f.binary { "not text" } else { "${f.added} added, ${f.removed} removed" }}\n") }
+        if k.files.len() == 0 { out.push("  No file changes, only the version in its marker\n") }
+    }
+    if pre.moves.len() > 0 { out.push("\n") }
+    for m in pre.moves { out.push("$m.\n") }
+    if pre.left_out.len() > 0 { out.push("\nLeft out\n") }
+    for l in pre.left_out { out.push("  ${l.what}: ${l.why}\n") }
+    if pre.notes.len() > 0 { out.push("\n") }
+    for n in pre.notes { out.push("$n\n") }
+    out
+}
+
+pub fn change_text(c: aluco.Change, machine: str) -> str {
+    let out = ""
+    let good: u64 = 0
+    for r in c.results {
+        if r.ended is .Done { good += 1 } else { out.push("${r.what} failed: ${r.detail}. What was there before is back in place.\n") }
+    }
+    if good == 0 { return "${out}Nothing changed.\n" }
+    if good < c.results.len() { out.push("$good of ${c.results.len()} done.") } else { out.push("Done.") }
+    if c.undoes == "" { out.push(" Undo it with: aluco ${if machine != "" { "-m $machine " } else { "" }}undo ${c.id}") }
+    "$out\n"
+}
+
+pub fn history_text(all: [aluco.Change], now: i64) -> str {
+    if all.len() == 0 { return "Aluco hasn't changed anything here in the last ${aluco.KEEP_DAYS} days.\n" }
+    let rows: Vec<Vec<str>> = [["NUMBER", "WHEN", "WHAT", ""]]
+    for c in all {
+        let failed: u64 = 0
+        for r in c.results { if r.ended is .Failed { failed += 1 } }
+        rows.push([c.id.clone(), ago(now, c.at), c.title.clone(), if failed > 0 { "$failed failed" } else if c.over && c.undoes == "" { "undone" } else { "" }])
+    }
+    columns(rows)
+}

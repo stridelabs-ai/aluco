@@ -100,7 +100,7 @@ priv fn differences(a: App, mut v: ui.View<Msg>) {
                 cell_text(mut v, "skill", d.skill, ui.FACE_MEDIUM, if d.on_purpose { DIM } else { INK })
                 cell_text(mut v, "from", d.from, ui.FACE_REGULAR, DIM)
                 cell_text(mut v, "to", d.to, ui.FACE_REGULAR, DIM)
-                cell_text(mut v, "fix", if d.on_purpose { "Kept different on purpose" } else { d.fix.clone() }, ui.FACE_REGULAR, if d.args.len() > 0 && !d.on_purpose { INK } else { DIM })
+                cell_text(mut v, "fix", if d.on_purpose { "Kept different on purpose" } else { d.fix.clone() }, ui.FACE_REGULAR, if d.steps.len() > 0 && !d.on_purpose { INK } else { DIM })
                 let room = v.style(ui.Style { pad: ui.Insets.xy(10.0, 4.0) })
                 v.row("keep", ui.Box { justify: .End, style: room }) { mut v =>
                     small_button(mut v, "keep", if d.on_purpose { "Not on purpose" } else { "On purpose" }, .Quiet, .OnPurpose { skill: d.skill.clone(), keep: !d.on_purpose })

@@ -1,0 +1,222 @@
+/// Installing and updating skills through whatever owns them. Each tool runs in an empty home
+/// folder first, so the preview shows the very files it writes; the real run has to write the
+/// same ones, or the old copy comes back.
+namespace aluco
+
+/// What one tool did in a trial home: each skill it wrote.
+priv struct Trial {
+    wrote: Vec<(str, aluco.Tree)> = []
+    /// Skills it said it couldn't do, and why.
+    failed: Vec<(str, str)> = []
+    /// Where it put each one, as paths below the home folder.
+    places: Vec<(str, str)> = []
+    trouble: str = ""
+}
+
+@derive(std.Json)
+pub struct NpxRow {
+    pub name: str = ""
+    pub status: str = ""
+    pub error: str = ""
+    pub reason: str = ""
+}
+
+pub fn npx_rows(r: aluco.Ran) -> Option<Vec<aluco.NpxRow>> {
+    try std.json.decode<Vec<aluco.NpxRow>>(json_part(r.out))
+}
+
+pub fn NpxRow.why(x: aluco.NpxRow) -> str {
+    if x.error != "" { x.error.clone() } else if x.reason != "" { x.reason.clone() } else { "npx skills said ${x.status}" }
+}
+
+/// Reads what's in a trial home, then deletes it. `only` names the skills to look at, or nothing
+/// for all of them.
+priv fn read_trial(home: str, only: [str]) -> aluco.Trial needs { std.sys.Fs } {
+    let out = Trial {}
+    let root = std.path.join(home, ".agents/skills")
+    let all = std.sys.Fs.list(root) catch { std.sys.IoError { .. } => [] }
+    all.sort_by { a, b => a.name.cmp(b.name) }
+    for e in all {
+        let wanted = only.len() == 0
+        for n in only { if n == e.name { wanted = true } }
+        if !wanted || !(e.kind is .Dir) { continue }
+        let tree = Tree.read(std.path.join(root, e.name)) catch { std.sys.IoError { .. } => continue }
+        for at in named_entries(home, e.name) { out.places.push((e.name.clone(), at.clone())) }
+        out.wrote.push((e.name.clone(), tree))
+    }
+    std.sys.Fs.remove_tree(home) ?? ()
+    out
+}
+
+priv fn Desk.try_out(d: aluco.Desk, program: str, args: [str], seed: [str], seconds: u64) -> aluco.Trial needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } {
+    let home = trial_home(d.p) catch { std.sys.IoError { kind, .. } => return Trial { trouble: kind.message() } }
+    // npx skills updates what its record names, so it gets the record and those skills.
+    if seed.len() > 0 {
+        try {
+            std.sys.Fs.write_atomic(std.path.join(home, ".agents/.skill-lock.json"), std.sys.Fs.read(d.p.npx_lock)?)?
+            for n in seed {
+                copy_folder(std.path.join(d.p.agents, "skills/$n"), std.path.join(home, ".agents/skills/$n"), 0)?
+                std.sys.Fs.symlink("../../.agents/skills/$n", std.path.join(home, ".claude/skills/$n"))?
+            }
+        } catch { std.sys.IoError { kind, path } => { std.sys.Fs.remove_tree(home) ?? (); return Trial { trouble: "${d.p.short(path)}: ${kind.message()}" } } }
+    }
+    let r = d.p.run(home, program, args, seconds)
+    let t = read_trial(home, seed)
+    if seed.len() > 0 {
+        match npx_rows(r) {
+            .Some(rows) => for x in rows { if x.status != "updated" { t.failed.push((x.name.clone(), if x.status == "up_to_date" { "There's nothing newer" } else { x.why() })) } }
+            .None => t.trouble = r.reason()
+        }
+    } else if !r.ok { t.trouble = r.reason() }
+    t
+}
+
+/// What's installed under this name now.
+priv fn Desk.installed(d: aluco.Desk, name: str) -> Option<aluco.Tree> needs { std.sys.Fs } {
+    let .Some(i) = d.s.main_copy(d.p, name) else { return .None }
+    if d.s.copies[i].plugin != "" { return .None }
+    try Tree.read(d.s.copies[i].dir)
+}
+
+/// Marks everything a tool may change for one skill.
+priv fn Desk.touch_skill(d: aluco.Desk, name: str, places: [(str, str)], mut w: aluco.Work) {
+    for (n, at) in places { if n == name { w.touch(std.path.join(d.p.home, at), name) } }
+    for r in d.s.agents { for x in r.seen {
+        if x.name != name || d.s.copies[x.copy].plugin != "" { continue }
+        w.touch(x.entry, name)
+        w.touch(d.s.copies[x.copy].dir, name)
+    } }
+}
+
+pub fn Desk.plan_installs(d: aluco.Desk, steps: [aluco.Step], mut w: aluco.Work) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } {
+    let clis: Vec<str> = []
+    let npx: Vec<str> = []
+    let adds: Vec<(str, Vec<str>)> = []
+    for x in steps {
+        match x {
+            .Cli { name } => if !clis.contains(name) { clis.push(name.clone()) }
+            .Add { skill, source } => {
+                if skill != "*" && print_at(std.path.join(d.p.agents, "skills/$skill")) != "absent" { w.leave(skill, "It's here already"); continue }
+                let at: Option<u64> = .None
+                for i in 0..adds.len() { if adds[i].0 == source { at = .Some(i) } }
+                match at { .Some(i) => adds[i].1.push(skill.clone()), .None => adds.push((source.clone(), [skill.clone()])) }
+            }
+            .Update { skill } => {
+                let .Some(k) = d.skill(skill) else { w.leave(skill, "There's no skill called $skill here"); continue }
+                if k.freshness is .CliBehind {
+                    w.leave(skill, "${k.source} itself is behind, and its skill can only be as new as it is. ${if k.runs != "" { "Run ${k.runs} first" } else { "Upgrade ${k.source} first" }}")
+                } else if k.installer is .Cli { if !clis.contains(k.source) { clis.push(k.source.clone()) } }
+                else if k.installer is .Npx && !(k.freshness is .Local) { npx.push(skill.clone()) }
+                else { w.leave(skill, k.detail) }
+            }
+            _ => {}
+        }
+    }
+    for cli in clis { d.plan_cli(cli, mut w) }
+    if npx.len() > 0 { d.plan_npx_update(npx, mut w) }
+    for a in adds { d.plan_npx_add(a.0, a.1, mut w) }
+}
+
+priv fn Desk.plan_cli(d: aluco.Desk, cli: str, mut w: aluco.Work) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } {
+    let .Some(path) = d.p.which(cli) else { w.leave(cli, "$cli isn't on this machine"); return }
+    if d.cfg.repo_of(cli).is_none() { w.leave(cli, "$cli isn't one of your CLIs. Add its repo to your settings first"); return }
+    let t = d.try_out(path, ["skill", "install"], [], 30)
+    if t.trouble != "" || t.wrote.len() == 0 { w.leave(cli, "$cli skill install was tried in an empty folder first, and it didn't work: ${if t.trouble != "" { t.trouble.clone() } else { "it wrote no skills" }}"); return }
+    let expect: Vec<(str, str)> = []
+    let any = false
+    for (name, tree) in t.wrote {
+        expect.push((name.clone(), tree.fingerprint()))
+        let now = marker_of(tree, cli)
+        let had = d.installed(name)
+        let r = Reading { skill: name.clone(), runs: "$cli skill install", summary: "New" }
+        if had is .Some(old) {
+            let was = marker_of(old, cli)
+            r.files = old.changes(tree)
+            if r.files.len() == 0 && was == now { continue }
+            r.summary = if was == "" { "Replaces a copy that $cli didn't write" } else if was == now { "Back to what $cli $now writes" } else { "$was to $now" }
+            if d.is_edited(name) { r.warning = EDITED_WARNING.clone() }
+            else if was == "" { r.warning = "The copy that's here wasn't written by $cli" }
+        } else { r.files = (Tree {}).changes(tree) }
+        any = true
+        w.preview.skills.push(r)
+    }
+    if !any { w.leave(cli, "It's what $cli writes already"); return }
+    for (name, _) in t.wrote { d.touch_skill(name, t.places, mut w) }
+    w.actions.push(.Run { program: path, args: ["skill", "install"], npx: false, expect })
+}
+
+priv const EDITED_WARNING: str = "You changed this copy. Your version is saved first, then replaced"
+
+priv fn Desk.is_edited(d: aluco.Desk, name: str) -> bool {
+    match d.skill(name) { .Some(k) => k.freshness is .Edited, .None => false }
+}
+
+priv fn marker_of(t: aluco.Tree, cli: str) -> str {
+    for f in t.files { if f.path == ".$cli-managed" && read_marker(std.text.from_utf8_lossy(f.bytes)) is .Some(m) { return m.1.clone() } }
+    ""
+}
+
+priv fn Desk.plan_npx_update(d: aluco.Desk, names: Vec<str>, mut w: aluco.Work) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } {
+    let args: Vec<str> = ["-y", "skills", "update"]
+    for n in names { args.push(n.clone()) }
+    for a in ["-g", "-y", "--json"] { args.push(a.clone()) }
+    let t = d.try_out("npx", args, names, 120)
+    if t.trouble != "" { for n in names { w.leave(n, "npx skills was tried in an empty folder first, and it didn't work: ${t.trouble}") }; return }
+    let go: Vec<str> = []
+    let expect: Vec<(str, str)> = []
+    for n in names {
+        let why = ""
+        for (x, y) in t.failed { if x == n { why = y.clone() } }
+        if why != "" { w.leave(n, why); continue }
+        let found = false
+        for (name, tree) in t.wrote {
+            if name != n { continue }
+            found = true
+            let old = d.installed(n) ?? Tree {}
+            let .Some(k) = d.skill(n) else { continue }
+            w.preview.skills.push(Reading {
+                skill: n.clone(), summary: "From ${k.source}", runs: "npx skills update -g $n", files: old.changes(tree), third_party: k.third_party
+                warning: if d.is_edited(n) { EDITED_WARNING.clone() } else { "" }
+            })
+            expect.push((n.clone(), tree.fingerprint()))
+        }
+        if !found { w.leave(n, "npx skills didn't write it when it was tried out"); continue }
+        d.touch_skill(n, t.places, mut w)
+        w.records.push(n.clone())
+        go.push(n.clone())
+    }
+    if go.len() == 0 { return }
+    let real: Vec<str> = ["-y", "skills", "update"]
+    for n in go { real.push(n.clone()) }
+    for a in ["-g", "-y", "--json"] { real.push(a.clone()) }
+    w.actions.push(.Run { program: "npx", args: real, npx: true, expect })
+}
+
+priv fn Desk.plan_npx_add(d: aluco.Desk, source: str, names: Vec<str>, mut w: aluco.Work) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } {
+    let t = d.try_out("npx", add_args(source, names), [], 120)
+    if t.trouble != "" || t.wrote.len() == 0 {
+        w.leave(if names.contains("*") { source.clone() } else { and_list(names) }, "npx skills was tried in an empty folder first, and it didn't work: ${if t.trouble != "" { t.trouble.clone() } else { "it found no such skill in $source" }}")
+        return
+    }
+    let go: Vec<str> = []
+    let expect: Vec<(str, str)> = []
+    for (name, tree) in t.wrote {
+        if d.installed(name).is_some() || print_at(std.path.join(d.p.agents, "skills/$name")) != "absent" { w.leave(name, "It's here already"); continue }
+        w.preview.skills.push(Reading { skill: name.clone(), summary: "New", runs: "npx skills add $source -s $name", files: (Tree {}).changes(tree), third_party: !d.cfg.is_mine(source) })
+        expect.push((name.clone(), tree.fingerprint()))
+        d.touch_skill(name, t.places, mut w)
+        w.records.push(name.clone())
+        go.push(name.clone())
+    }
+    for n in names { if n != "*" && !(t.wrote.any { x => x.0 == n }) { w.leave(n, "$source has no skill called $n") } }
+    if go.len() > 0 { w.actions.push(.Run { program: "npx", args: add_args(source, go), npx: true, expect }) }
+}
+
+/// Adds for every agent here. Without naming agents, npx links a skill into some 75 folders.
+/// Codex stands for all the ones that read the shared folder.
+priv fn add_args(source: str, names: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = ["-y", "skills", "add", source.clone()]
+    for n in names { out.push("-s"); out.push(n.clone()) }
+    for a in ["-g", "-y", "-a", "claude-code", "-a", "codex"] { out.push(a.clone()) }
+    out
+}
