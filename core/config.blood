@@ -8,6 +8,8 @@
 /// [cli.prox]
 /// repo = "someone/prox"            # where a CLI's releases are
 ///
+/// read_only = true                 # Aluco shows changes but makes none
+///
 /// [[machine]]
 /// name = "build-box"
 /// ssh = "build-box"                # any name your SSH config knows
@@ -27,6 +29,17 @@ pub struct Config {
     pub machines: Vec<aluco.Peer> = []
     /// Skills you said differ between machines on purpose: `machine/skill`.
     pub differs: Vec<str> = []
+    /// Whether Aluco only reads here. Left out, a test build does and a release doesn't.
+    pub read_only: Option<bool> = .None
+}
+
+/// Whether Aluco leaves everything on this machine as it is.
+pub fn Config.only_reads(c: aluco.Config, version: str) -> bool { c.read_only ?? version.contains("-test") }
+
+/// Allows changes here, or stops them.
+pub fn set_read_only(p: aluco.Place, on: bool) needs { std.sys.Fs } fails { aluco.ConfigError } {
+    let text = read_or_empty(config_path(p)) catch { std.sys.IoError { kind, .. } => fail ConfigError { message: kind.message() } }
+    save_config(p, toml.set_value(text, "read_only", if on { "true" } else { "false" }) catch { e => fail ConfigError { message: "$e" } })?
 }
 
 /// CLIs known to install their own skills, and the GitHub repository each is released from.
@@ -54,6 +67,7 @@ pub fn Config.parse(text: str) -> aluco.Config fails { aluco.ConfigError } {
     c.mine = strs_at(doc, "mine")
     c.ignore = strs_at(doc, "ignore")
     c.differs = strs_at(doc, "differs")
+    c.read_only = doc.get_bool("read_only")
     if doc.get("cli") is .Some(v) && v is .Table(t) {
         for e in t { if e.value.get_str("repo") is .Some(r) { c.repos.push((e.key.clone(), r.clone())) } }
     }

@@ -16,7 +16,14 @@ pub fn review_page(a: App, mut v: ui.View<Msg>) {
     let busy = a.is_busy(.Apply)
     heading(mut v, "${pre.title}$here", if pre.empty { "Nothing would change, for the reasons below." } else { "Nothing is written yet. This is everything that would change." }) { mut v =>
         if pre.empty { button(mut v, "close", "Close", .Plain, .CloseReview) } else if !busy { button(mut v, "cancel", "Cancel", .Quiet, .CloseReview) }
-        if !pre.empty { button(mut v, "apply", if busy { "Working…" } else { "Go ahead" }, .Main, .Apply) }
+        if !pre.empty && !pre.read_only { button(mut v, "apply", if busy { "Working…" } else { "Go ahead" }, .Main, .Apply) }
+    }
+    if pre.read_only && !pre.empty {
+        let st = card(mut v)
+        v.row("reads", ui.Box { style: st, gap: 24.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.col("words", ui.Box { max_w: 640.0 }) { mut v => section(mut v, "title", "Aluco only reads$here for now", "A test build starts out this way, so you can look around first. Allowing changes still shows you each one before it's made.") }
+            button(mut v, "allow", if a.is_busy(.Allow) { "Allowing…" } else { "Allow changes" }, .Main, .Allow)
+        }
     }
     for i in 0..pre.edits.len() {
         let e = pre.edits[i]

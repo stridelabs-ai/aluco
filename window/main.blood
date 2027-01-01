@@ -59,6 +59,13 @@ priv fn find_command() -> str needs { std.sys.Fs, std.sys.Process } {
     if found.kind is .File { beside } else { "aluco" }
 }
 
+/// The copy of Inter that's packed with Aluco, or the system's own by name.
+priv fn own_font(weight: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let root = std.path.parent(std.path.parent(std.sys.Process.self_path() ?? "") ?? "") ?? ""
+    let file = std.path.join(root, "share/aluco/fonts/Inter-$weight.ttf")
+    if std.sys.Fs.exists(file) ?? false { file } else { "Inter" }
+}
+
 priv fn seconds() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000_000 }
 
 priv fn open(o: Options) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Stdio } {
@@ -67,10 +74,10 @@ priv fn open(o: Options) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Proces
     let r = if o.headless { ui.app.Runner.open_headless<Win, Msg>() } else { ui.app.Runner.open<Win, Msg>() }
     defer r.close()
     let fonts = ui.app.FontSet.new()
-    fonts.add(ui.FACE_REGULAR, "Inter")
-    fonts.add(ui.FACE_MEDIUM, "Inter")
-    fonts.add(ui.FACE_SEMIBOLD, "Inter")
-    fonts.add(ui.FACE_BOLD, "Inter")
+    fonts.add(ui.FACE_REGULAR, own_font("Regular"))
+    fonts.add(ui.FACE_MEDIUM, own_font("Medium"))
+    fonts.add(ui.FACE_SEMIBOLD, own_font("SemiBold"))
+    fonts.add(ui.FACE_BOLD, own_font("Bold"))
     r.set_fonts(move fonts)
     let listener: Option<std.os.Fd> = if o.control == "" { .None } else {
         try { Option.Some(std.sys.Unix.listen_with_mode(o.control, 4, 0o600)?) } catch { std.sys.IoError { kind, .. } => {

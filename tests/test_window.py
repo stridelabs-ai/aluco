@@ -107,6 +107,20 @@ def test_switching_off_and_undoing(busy):
     assert (busy.read(".claude/settings.json"), busy.read(".codex/config.toml")) == (claude, codex)
 
 
+def test_a_test_build_asks_before_its_first_change(busy):
+    busy.file(".config/aluco/config.toml", 'mine = ["charliek"]\nread_only = true\n')
+    with Window(busy) as w:
+        w.see("discovery")
+        press_cell(w, "discovery", "Codex")
+        w.click("Preview changes")
+        w.see("Aluco only reads for now")
+        assert not w.find("Go ahead")
+        w.click("Allow changes")
+        w.click("Go ahead")
+        w.see("Undo")
+    assert busy.start("discovery", "codex") == "off"
+
+
 def test_updating_what_is_ticked(home):
     home.agents()
     for s in ("gauntlet", "shed", "mine"):

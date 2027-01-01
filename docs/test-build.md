@@ -1,0 +1,49 @@
+# Trying a test build
+
+There's no release yet. This is how to try Aluco before there is one, without a password, and how
+to get rid of it again.
+
+## Install
+
+With the [GitHub command](https://cli.github.com), on the machine you want to try it on:
+
+```sh
+rm -rf ~/aluco-test
+gh run download -R stridelabs-ai/aluco -n aluco-test-x86_64 -D ~/aluco-test
+sh ~/aluco-test/install.sh
+```
+
+On an arm64 machine, use `aluco-test-aarch64`. Run the same three lines again for a newer build.
+
+It goes in `~/.local/share/aluco`, with a link in `~/.local/bin`. **It starts out only reading.** It
+shows you every change it would make, and makes none until you run `aluco allow-changes`.
+
+## What to try
+
+1. **`aluco status`**, then **`aluco updates`**. Is anything wrong or missing for an agent you know
+   well?
+2. **`aluco app`**. Does the window open, and is the text sharp? Try it beside another window, at
+   half the screen.
+3. **`aluco problems`**. Is each one real, and would you fix it that way?
+4. **Your own skills:** put `mine = ["your-github-name"]` in `~/.config/aluco/config.toml`, and they
+   stop counting as third-party.
+5. **A change:** `aluco allow-changes`, then turn one skill off in one agent and start that agent.
+   Then `aluco undo`.
+6. **Another machine:** `aluco machines add NAME`, with the name you give `ssh`, then
+   `aluco machines setup NAME`.
+
+## What to send back
+
+- What looked wrong, and a screenshot if it's the window.
+- `aluco --json status` holds your skills' names and folders, and your machine's name. Look through
+  it before you share it.
+- If the window didn't open: `~/.local/state/aluco/window.log`.
+
+## Remove it
+
+```sh
+aluco uninstall
+```
+
+Your skills and your agents' settings stay. It tells you where its own notes and saved copies are,
+in case you want those gone too.

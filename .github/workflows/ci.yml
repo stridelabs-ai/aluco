@@ -85,8 +85,47 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # What people install: built as a release, then installed, updated and removed on clean systems.
+  package:
+    name: Packages (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, arch: x86_64 }
+          - { os: ubuntu-24.04-arm, arch: aarch64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      VERSION: 0.1.0-test.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: scripts/setup/linux-packages.sh window
+      - run: scripts/setup/wgpu.sh
+      - run: scripts/setup/blood.sh && echo "$PWD/.tools/blood" >> "$GITHUB_PATH"
+      - run: scripts/setup/nfpm.sh
+      - run: scripts/package/stage.sh "$VERSION" build/stage
+      - run: scripts/package/archive.sh "$VERSION" build/stage dist/test
+      - run: scripts/package/packages.sh "$VERSION" build/stage dist/packages
+      - run: cp docs/test-build.md dist/test/
+      - run: scripts/package/try-install.sh dist/test "$VERSION" ubuntu:24.04
+      - run: cp dist/test/install.sh dist/packages/ && scripts/package/try-package.sh dist/packages ubuntu:24.04
+      # Arch has no official image for arm64.
+      - if: matrix.arch == 'x86_64'
+        run: scripts/package/try-install.sh dist/test "$VERSION" archlinux:latest
+      - if: matrix.arch == 'x86_64'
+        run: scripts/package/try-package.sh dist/packages archlinux:latest
+      # The build to try before there's a release. Only main's carries this name.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ github.ref == 'refs/heads/main' && 'aluco-test' || 'aluco-pr' }}-${{ matrix.arch }}
+          path: dist/test/
+          retention-days: 30
+
   ci-success:
-    needs: [command, arch, window]
+    needs: [command, arch, window, package]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

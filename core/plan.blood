@@ -42,6 +42,8 @@ pub struct Preview {
     pub moves: Vec<str> = []
     pub left_out: Vec<aluco.LeftOut> = []
     pub notes: Vec<str> = []
+    /// Aluco isn't allowed to change anything on this machine yet.
+    pub read_only: bool = false
     /// Nothing would change.
     pub empty: bool = false
 }
@@ -102,6 +104,7 @@ pub fn Desk.plan(d: aluco.Desk, steps: [aluco.Step]) -> aluco.Work needs { std.s
     d.plan_installs(steps, mut w)
     w.preview.title = title_of(w, steps)
     w.preview.empty = w.actions.len() == 0
+    w.preview.read_only = d.cfg.only_reads(VERSION)
     if w.preview.edits.len() > 0 || w.preview.skills.len() > 0 || w.preview.moves.len() > 0 {
         w.preview.notes.push("Start new agent sessions to be sure they notice. Aluco saves everything first, so you can undo this for $KEEP_DAYS days.")
     }

@@ -3,7 +3,6 @@
 /// could misread a newer answer.
 namespace aluco
 
-pub const VERSION: str = "0.1.0"
 /// The number an answer carries as `format`.
 pub const FORMAT: u64 = 1
 
@@ -208,6 +207,8 @@ pub struct Status {
     pub skills: Vec<aluco.Skill> = []
     pub problems: Vec<aluco.Problem> = []
     pub installers: aluco.Installers = aluco.Installers {}
+    /// Aluco only reads here until it's allowed to change things.
+    pub read_only: bool = false
     /// This is the last thing another machine said, because it can't be reached now.
     pub kept: bool = false
     /// Why it can't be reached.
