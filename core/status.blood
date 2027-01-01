@@ -113,12 +113,15 @@ priv fn cli_facts(mut k: aluco.Skill, checked: aluco.Checked, ins: aluco.Install
         if t.name != cli { continue }
         k.freshness = t.state
         k.detail = t.detail.clone()
-        let same = checked.print_of(cli, t.version, k.name) is .Some(print) && print == tree.fingerprint()
-        if t.version != "" && newer(t.version, wrote) && same {
-            if t.state is .BehindCli { k.freshness = .Current; k.detail = "$cli ${t.version} writes the same files" }
-        } else if t.version != "" && newer(t.version, wrote) {
+        // What counts is the files, once Aluco has seen what this CLI writes. Until then, the version.
+        let now = checked.print_of(cli, t.version, k.name)
+        let behind = match now { .Some(print) => print != tree.fingerprint(), .None => t.version != "" && newer(t.version, wrote) }
+        if behind {
             k.freshness = .BehindCli
-            k.detail = "Written by $wrote, and $cli is now ${t.version}"
+            k.detail = if t.version == wrote { "$cli writes other files now, under the same version" } else { "Written by $wrote, and $cli is now ${t.version}" }
+        } else if now.is_some() && t.state is .BehindCli {
+            k.freshness = .Current
+            k.detail = "$cli ${t.version} writes the same files"
         } else if t.state is .BehindCli {
             k.freshness = .Current
             k.detail = "Written by $wrote, the version you have"

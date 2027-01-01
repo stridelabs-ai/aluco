@@ -23,3 +23,6 @@
   never saw the version that wrote it. A new CLI version with the same skill isn't an update.
 - Turns one skill off in craze too, from the craze version that has a switch for it, and reads that
   version's own folder.
+- Says the same as `skill status` in craze, parcel, prox, strix and roostctl. Updating a CLI's skill
+  keeps a Claude link you removed removed, and replaces a copy with files of your own in it, which
+  are saved first. A build from source that keeps its version number shows as an update.
