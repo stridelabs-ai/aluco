@@ -1,0 +1,99 @@
+namespace aluco
+
+priv fn prox() -> Target { Target { name: "prox", folder: "prox", file: "/h/.agents/skills/prox/SKILL.md" } }
+
+priv fn off_in(a: Agent, text: str) -> bool fails { SettingsError } {
+    for (n, s) in a.switches(text)? { if n == "prox" && s is .Off { return true } }
+    false
+}
+
+priv const CODEX: str = """
+# my codex
+model = "gpt" # fast
+
+[[skills.config]]
+name = "deploy" # never by itself
+enabled = false
+
+[tools]
+web = true
+"""
+
+priv const GROK: str = """
+[skills]
+paths = ["~/team"]
+disabled = [
+    "deploy", # never by itself
+    "other",
+]
+
+[ui]
+theme = "dark"
+"""
+
+priv const AGY: str = "{\n  \"entries\": [], // none yet\n  \"exclude\": [\n    \"deploy\"\n  ]\n}\n"
+priv const CLAUDE: str = "{\n  \"model\": \"opus\",\n  \"skillOverrides\": { \"deploy\": \"off\" }\n}\n"
+
+priv fn sample(a: Agent) -> str {
+    match a { .Claude => CLAUDE, .Codex => "$CODEX\n", .Agy => AGY, .Grok => "$GROK\n", .Craze => "" }
+}
+
+test "off and on again gives back the same bytes, in every agent that has a switch" {
+    for a in [Agent.Claude, Agent.Codex, Agent.Agy, Agent.Grok] {
+        let text = sample(a)
+        assert !off_in(a, text)?
+        let off = a.switched(text, prox(), false)?
+        assert off_in(a, off)?
+        assert a.switched(off, prox(), true)? == text
+    }
+}
+
+test "turning off adds lines and removes none" {
+    for a in [Agent.Codex, Agent.Claude] {
+        let off = a.switched(sample(a), prox(), false)?
+        for line in sample(a).lines() { assert a is .Claude || off.contains(line) }
+    }
+    let grok = Agent.Grok.switched(GROK, prox(), false)?
+    assert grok.contains("    \"deploy\", # never by itself\n    \"other\",\n    \"prox\",\n]")
+}
+
+test "turning off twice changes nothing the second time" {
+    for a in [Agent.Claude, Agent.Codex, Agent.Agy, Agent.Grok] {
+        let off = a.switched(sample(a), prox(), false)?
+        assert a.switched(off, prox(), false)? == off
+    }
+}
+
+test "a missing settings file becomes a small valid one" {
+    for a in [Agent.Claude, Agent.Codex, Agent.Agy, Agent.Grok] {
+        let off = a.switched("", prox(), false)?
+        assert off_in(a, off)?
+    }
+}
+
+test "a Codex rule that names the file turns back on too, and the last rule wins" {
+    let t = "[[skills.config]]\npath = \"/h/.agents/skills/prox/SKILL.md\"\nenabled = false\n"
+    assert !Agent.Codex.switched(t, prox(), true)?.contains("prox")
+    let two = "[[skills.config]]\nname = \"prox\"\nenabled = false\n[[skills.config]]\nname = \"prox\"\nenabled = true\n"
+    assert !off_in(.Codex, two)?
+}
+
+test "broken settings are refused with a reason" {
+    for a in [Agent.Claude, Agent.Codex, Agent.Agy, Agent.Grok] {
+        let r = try a.switched("{{{ = ", prox(), false)
+        assert r.is_err()
+    }
+}
+
+test "Grok stops reading Claude's folder when its settings say so" {
+    let p = Place.at("/h", true)
+    assert Agent.Grok.roots(p, AgentFacts {}).len() == 4
+    assert Agent.Grok.roots(p, AgentFacts { grok_config: "[compat.claude]\nskills = false\n" }).len() == 3
+}
+
+test "versions compare by number, and a pre-release comes first" {
+    assert newer("0.10.0", "0.9.9")
+    assert newer("v2026.12.27.3", "2026.12.27")
+    assert newer("1.0.0", "1.0.0-rc1")
+    assert !newer("0.7.0", "0.7.0")
+}

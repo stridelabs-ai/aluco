@@ -1,0 +1,83 @@
+/// Running other people's tools, always with a time limit and a home folder of our choosing.
+namespace aluco
+
+/// What a tool said, whether or not it liked what it did.
+pub struct Ran {
+    pub ok: bool
+    pub code: i64
+    pub out: str
+    pub err: str
+    /// It never started, or ran past its limit.
+    pub trouble: str = ""
+}
+
+/// A child process needs these.
+pub const SECOND: u64 = 1_000_000_000
+
+/// Runs `program`, found on Aluco's own search path when it's a bare name, with `home` as its home folder and waits up to `seconds` for it.
+pub fn Place.run(p: aluco.Place, home: str, program: str, args: [str], seconds: u64) -> aluco.Ran needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let cmd = std.sys.command(if program.contains("/") { program.clone() } else { p.which(program) ?? program.clone() })
+    for a in args { cmd.args.push(a.clone()) }
+    cmd.cwd = home.clone()
+    cmd.env = .Some(p.child_env(home))
+    cmd.timeout_ns = seconds * SECOND
+    try {
+        let o = std.sys.Process.run_status(cmd)?
+        let code = match o.status { .Code { code } => code.to_i64(), .Signal { number } => 128 + number.to_i64(), .Unknown => 1 }
+        Ran { ok: code == 0, code, out: o.stdout, err: o.stderr }
+    } catch { e => Ran {
+        ok: false
+        code: 127
+        out: ""
+        err: ""
+        trouble: if e.kind is .NotFound { "${base(program)} isn't on this machine" } else if e.kind is .TimedOut { "${base(program)} took longer than $seconds seconds" } else { "${base(program)} couldn't start: ${e.kind.message()}" }
+    } }
+}
+
+/// The last line with words in it that a failed tool printed, for a one-line reason.
+pub fn Ran.reason(r: aluco.Ran) -> str {
+    if r.trouble != "" { return r.trouble.clone() }
+    let last = ""
+    for line in r.err.lines() { if line.trim().len() > 0 { last = line.trim() } }
+    if last == "" { for line in r.out.lines() { if line.trim().len() > 0 { last = line.trim() } } }
+    if last == "" { "it stopped with code ${r.code}" } else { last }
+}
+
+priv fn base(path: str) -> str { std.path.file_name(path) ?? path.clone() }
+
+/// The first thing in `text` that looks like a version, without a leading `v`.
+pub fn first_version(text: str) -> str {
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        if c < '0' || c > '9' { i += 1; continue }
+        let j = i
+        let dots: u64 = 0
+        while j < text.len() {
+            let d = text.byte(j)
+            let word = (d >= '0' && d <= '9') || d == '.' || d == '-' || d == '+' || (d >= 'a' && d <= 'z') || (d >= 'A' && d <= 'Z')
+            if !word { break }
+            if d == '.' { dots += 1 }
+            j += 1
+        }
+        if dots > 0 {
+            let end = j
+            while end > i && (text.byte(end - 1) == '.' || text.byte(end - 1) == '-') { end -= 1 }
+            return text[i..end].clone()
+        }
+        i = j + 1
+    }
+    ""
+}
+
+/// The version a CLI gives for itself. Most answer `--version`; some only `version`.
+pub fn Place.version_of(p: aluco.Place, path: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    for i in 0..2 {
+        let r = p.run(p.home, path, if i == 0 { ["--version"] } else { ["version"] }, 5)
+        if r.ok {
+            let v = first_version(r.out)
+            if v != "" { return v }
+        }
+    }
+    ""
+}

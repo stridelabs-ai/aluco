@@ -1,0 +1,234 @@
+/// Skills that behave differently from one agent to the next, or can't work at all.
+namespace aluco
+
+priv fn many(n: u64, one: str, more: str) -> str { if n == 1 { "1 $one" } else { "$n $more" } }
+
+/// `a, b and c`.
+pub fn and_list(items: [str]) -> str {
+    let out = ""
+    for i in 0..items.len() {
+        if i > 0 { out.push(if i + 1 == items.len() { " and " } else { ", " }) }
+        out.push(items[i])
+    }
+    out
+}
+
+pub fn find_problems(p: aluco.Place, cfg: aluco.Config, s: aluco.Scan, st: aluco.Status) -> Vec<aluco.Problem> needs { std.sys.Fs } {
+    let out: Vec<aluco.Problem> = []
+    unreadable(p, s, mut out)
+    broken_links(p, s, mut out)
+    codex_ignores_manual(st, mut out)
+    not_found(p, s, st, mut out)
+    loaded_twice(p, s, st, mut out)
+    two_copies(p, s, st, mut out)
+    out_of_reach(st, mut out)
+    names_claudes_folder(p, s, st, mut out)
+    for i in 0..out.len() { if cfg.ignore.contains(out[i].id) { out[i].ignored = true } }
+    out
+}
+
+/// A settings file an agent can't read either, or npx's record.
+priv fn unreadable(p: aluco.Place, s: aluco.Scan, mut out: Vec<aluco.Problem>) {
+    for r in s.agents {
+        if r.trouble == "" { continue }
+        let file = match r.agent.settings(p) { .Some(f) => p.short(f), .None => "" }
+        out.push(Problem {
+            id: "settings-${r.agent.id()}"
+            title: "$file can't be read"
+            detail: "${r.trouble}. Aluco won't switch skills for ${r.agent.label()} until it's fixed."
+            lines: [Line { file }]
+        })
+    }
+    if s.npx_trouble != "" {
+        out.push(Problem { id: "npx-record", title: "npx skills' record can't be read", detail: "${p.short(p.npx_lock)}: ${s.npx_trouble}" })
+    }
+}
+
+priv fn broken_links(p: aluco.Place, s: aluco.Scan, mut out: Vec<aluco.Problem>) {
+    for b in s.broken {
+        out.push(Problem {
+            id: "broken-${p.short(b.entry)}"
+            title: "${b.name} is a link to nothing"
+            detail: "${p.short(b.entry)} points to ${p.short(b.target)}, which isn't there."
+            skills: [b.name.clone()]
+            remedy: Remedy { label: "Remove the link", args: ["unlink", p.short(b.entry)] }
+        })
+    }
+}
+
+priv fn codex_ignores_manual(st: aluco.Status, mut out: Vec<aluco.Problem>) {
+    let names: Vec<str> = []
+    for k in st.skills { for c in k.cells { if c.agent == "codex" && c.ignores_manual { names.push(k.name.clone()) } } }
+    if names.len() == 0 { return }
+    out.push(Problem {
+        id: "codex-manual"
+        title: "Codex can start ${many(names.len(), "manual skill", "manual skills")} by itself"
+        detail: "${if names.len() == 1 { "It's" } else { "They're" }} marked manual in SKILL.md, which Codex doesn't read. ${if names.len() == 1 { "It" } else { "Each" }} needs one small file, added where the skill comes from so that updates keep it."
+        skills: names
+        remedy: Remedy { file: "agents/openai.yaml", content: CODEX_MANUAL_FILE.clone() }
+    })
+}
+
+/// Skills in one agent's own folder that others could read too.
+priv fn not_found(p: aluco.Place, s: aluco.Scan, st: aluco.Status, mut out: Vec<aluco.Problem>) {
+    let groups: Vec<(str, Vec<str>, Vec<str>)> = []
+    for k in st.skills {
+        if k.installer is .Omarchy || k.installer is .Plugin { continue }
+        let missing: Vec<str> = []
+        for i in 0..st.agents.len() {
+            if st.agents[i].installed && k.cells[i].start is .Missing { missing.push(st.agents[i].label.clone()) }
+        }
+        if missing.len() == 0 { continue }
+        let who = and_list(missing)
+        let at: Option<u64> = .None
+        for i in 0..groups.len() { if groups[i].0 == who { at = .Some(i) } }
+        match at {
+            .Some(i) => groups[i].1.push(k.name.clone())
+            .None => groups.push((who, [k.name.clone()], missing))
+        }
+    }
+    for g in groups {
+        let (who, names, missing) = g
+        let only_claude = missing.len() == 1 && missing[0] == "Claude"
+        let id = "missing-${std.text.join(missing, "-").lower()}"
+        let what = if names.len() == 1 { names[0].clone() } else { "${names.len()} skills" }
+        let args: Vec<str> = ["share"]
+        for n in names { args.push(n.clone()) }
+        out.push(Problem {
+            id
+            title: "$who can't find $what"
+            detail: if only_claude {
+                "Claude reads only ${p.short(std.path.join(p.claude, "skills"))}. A link there to each skill's folder is enough."
+            } else {
+                "Moving ${if names.len() == 1 { "it" } else { "them" }} to ${p.short(std.path.join(p.agents, "skills"))}, with a link left for Claude, lets every agent see ${if names.len() == 1 { "it" } else { "them" }}."
+            }
+            skills: names.clone()
+            remedy: Remedy { label: if only_claude { "Preview the link" } else { "Preview the move" }, args }
+        })
+    }
+    let _ = s.copies.len()
+}
+
+priv fn loaded_twice(p: aluco.Place, s: aluco.Scan, st: aluco.Status, mut out: Vec<aluco.Problem>) {
+    for k in st.skills {
+        for i in 0..k.cells.len() {
+            if !k.cells[i].twice { continue }
+            let label = st.agents[i].label.clone()
+            let plugin = ""
+            let link = ""
+            for x in s.agents[i].seen {
+                if x.name != k.name { continue }
+                if s.copies[x.copy].plugin != "" { plugin = s.copies[x.copy].plugin.clone() }
+                else if x.linked && link == "" { link = p.short(x.entry) }
+            }
+            if plugin != "" && label == "craze" { continue }
+            out.push(Problem {
+                id: "twice-${k.cells[i].agent}-${k.name}"
+                title: "${k.name} loads twice in $label"
+                detail: if plugin != "" {
+                    "$label has both the $plugin plugin and ${if link != "" { "a link to the same skill" } else { "its own copy" }}, so it lists /${k.name} and /$plugin:${k.name}."
+                } else {
+                    "$label finds it in two folders and lists both."
+                }
+                skills: [k.name.clone()]
+                remedy: if link != "" { Remedy { label: "Remove the link", args: ["unlink", link] } } else { Remedy {} }
+            })
+        }
+    }
+}
+
+/// The same name in two real folders with different files: agents run different versions of it.
+priv fn two_copies(p: aluco.Place, s: aluco.Scan, st: aluco.Status, mut out: Vec<aluco.Problem>) needs { std.sys.Fs } {
+    for k in st.skills {
+        let dirs: Vec<str> = []
+        let prints: Vec<str> = []
+        for r in s.agents {
+            for x in r.seen {
+                let c = s.copies[x.copy]
+                if x.name != k.name || c.plugin != "" || dirs.contains(p.short(c.dir)) { continue }
+                let print = (Tree.read(c.dir) catch { std.sys.IoError { .. } => Tree {} }).fingerprint()
+                dirs.push(p.short(c.dir))
+                if !prints.contains(print) { prints.push(print) }
+            }
+        }
+        if prints.len() < 2 { continue }
+        out.push(Problem {
+            id: "copies-${k.name}"
+            title: "${k.name} has ${dirs.len()} different copies"
+            detail: "${and_list(dirs)} don't match, so agents follow different instructions. Keep the one you want and remove the other."
+            skills: [k.name.clone()]
+        })
+    }
+}
+
+/// Switched off in agy's settings, but found in a folder that switch doesn't cover.
+priv fn out_of_reach(st: aluco.Status, mut out: Vec<aluco.Problem>) {
+    for k in st.skills {
+        for i in 0..k.cells.len() {
+            let c = k.cells[i]
+            if c.agent != "agy" || c.switchable || !c.note.contains("doesn't reach") { continue }
+            out.push(Problem {
+                id: "reach-${k.name}"
+                title: "agy can't switch off ${k.name}"
+                detail: "It's in ${c.read_from}, which agy's own off list doesn't cover. In ~/.agents/skills it would."
+                skills: [k.name.clone()]
+            })
+        }
+    }
+}
+
+priv fn names_claudes_folder(p: aluco.Place, s: aluco.Scan, st: aluco.Status, mut out: Vec<aluco.Problem>) needs { std.sys.Fs } {
+    let names: Vec<str> = []
+    let lines: Vec<aluco.Line> = []
+    for k in st.skills {
+        if k.installer is .Plugin || k.installer is .Omarchy { continue }
+        let others = false
+        for c in k.cells { if c.agent != "claude" && (c.start is .Auto || c.start is .Manual) { others = true } }
+        if !others { continue }
+        let found = false
+        let dir = p.long(k.dir)
+        let tree = Tree.read(dir) catch { std.sys.IoError { .. } => Tree {} }
+        for f in tree.files {
+            if !f.path.ends_with(".md") { continue }
+            let text = std.text.from_utf8_lossy(f.bytes)
+            let at: u64 = 0
+            for line in text.lines() {
+                at += 1
+                if !names_own_folder(line) { continue }
+                found = true
+                if lines.len() < 60 { lines.push(Line { file: std.path.join(k.dir, f.path), line: at, text: shortened(line.trim(), 160) }) }
+            }
+        }
+        if found { names.push(k.name.clone()) }
+    }
+    let _ = s.copies.len()
+    if names.len() == 0 { return }
+    out.push(Problem {
+        id: "claude-folder"
+        title: "${many(names.len(), "skill writes", "skills write")} in Claude's own folder"
+        detail: "${and_list(names)} ${if names.len() == 1 { "names" } else { "name" }} ~/.claude, whichever agent runs ${if names.len() == 1 { "it" } else { "them" }}. That works, but what they save ends up in one agent's folder."
+        skills: names
+        lines
+    })
+}
+
+/// A line that sends an agent to Claude's folder for something other than skills and settings,
+/// which are only ever Claude's.
+priv fn names_own_folder(line: str) -> bool {
+    for lead in ["~/.claude/", "$$HOME/.claude/"] {
+        let at = line.find(lead) ?? line.len()
+        if at == line.len() { continue }
+        let rest = line[at + lead.len()..line.len()].clone()
+        if rest.starts_with("skills") || rest.starts_with("settings") || rest.starts_with("plugins") || rest.starts_with("projects") || rest.starts_with("CLAUDE.md") { continue }
+        return true
+    }
+    false
+}
+
+/// `s` cut to `max` bytes at a character boundary.
+pub fn shortened(s: str, max: u64) -> str {
+    if s.len() <= max { return s.clone() }
+    let end = max
+    while end > 0 && s.byte(end) & 0xC0 == 0x80 { end -= 1 }
+    "${s[0..end]}…"
+}

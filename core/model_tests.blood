@@ -1,0 +1,10 @@
+namespace aluco
+
+test "a status survives a round trip, and an older answer without new fields still reads" {
+    let s = Status { skills: [Skill { name: "prox", cells: [Cell { agent: "codex", start: .Off }] }] }
+    let text = std.json.encode(s)
+    let back = std.json.decode<Status>(text)?
+    assert back.skills[0].cells[0].start is .Off
+    let old = std.json.decode<Status>("{\"format\":1,\"future\":[1,{}],\"skills\":[{\"name\":\"a\"}]}")?
+    assert old.skills[0].name == "a"
+}

@@ -1,0 +1,206 @@
+/// Asking whether anything newer is out. This is the only reading that uses the network, and its
+/// answer is kept so that `aluco status` stays quick and works offline.
+namespace aluco
+
+@derive(std.Json)
+pub struct CliCheck {
+    pub name: str = ""
+    pub newest: str = ""
+    /// The version on this machine, as its own installer writes it.
+    pub version: str = ""
+    pub trouble: str = ""
+    /// Why a trial install couldn't show what it writes, so edits can't be told apart.
+    pub trial: str = ""
+}
+
+@derive(std.Json)
+pub struct NpxCheck {
+    pub name: str = ""
+    /// The copy this answer is about, as npx's own record had it.
+    pub hash: str = ""
+    pub update: bool = false
+    pub trouble: str = ""
+}
+
+/// What one CLI writes for one skill, so edits made since can be told apart.
+@derive(std.Json)
+pub struct Pristine {
+    pub cli: str = ""
+    pub version: str = ""
+    pub skill: str = ""
+    pub print: str = ""
+}
+
+@derive(std.Json)
+pub struct Checked {
+    pub format: u64 = aluco.FORMAT
+    /// Unix seconds, or 0 for never.
+    pub at: i64 = 0
+    pub clis: Vec<aluco.CliCheck> = []
+    pub npx: Vec<aluco.NpxCheck> = []
+    pub npx_trouble: str = ""
+    pub pristine: Vec<aluco.Pristine> = []
+}
+
+pub fn checked_path(p: aluco.Place) -> str { std.path.join(p.state, "checked.json") }
+
+/// The last check, or an empty one when there is none or it can't be read.
+pub fn Checked.read(p: aluco.Place) -> aluco.Checked needs { std.sys.Fs } {
+    let text = read_if_can(checked_path(p))
+    if text == "" { return Checked {} }
+    std.json.decode(text) catch { std.json.Bad { .. } => Checked {} }
+}
+
+pub fn Checked.save(c: aluco.Checked, p: aluco.Place) needs { std.sys.Fs } fails { std.sys.IoError } {
+    make_dirs(p.state)?
+    std.sys.Fs.write_atomic(checked_path(p), std.json.encode(c))?
+}
+
+pub fn make_dirs(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+}
+
+pub fn Checked.cli(c: aluco.Checked, name: str) -> Option<aluco.CliCheck> {
+    for x in c.clis { if x.name == name { return .Some(x.clone()) } }
+    .None
+}
+
+/// The fingerprint of what `cli` at `version` writes for `skill`.
+pub fn Checked.print_of(c: aluco.Checked, cli: str, version: str, skill: str) -> Option<str> {
+    for x in c.pristine { if x.cli == cli && x.version == version && x.skill == skill { return .Some(x.print.clone()) } }
+    .None
+}
+
+/// Checks everything that can be checked. Each part that fails says so in its own place, and the
+/// rest still counts.
+pub fn check(p: aluco.Place, cfg: aluco.Config, s: aluco.Scan, now: i64) -> aluco.Checked needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } {
+    let was = Checked.read(p)
+    let out = Checked { at: now, pristine: was.pristine.clone() }
+    for cli in s.cli_names() {
+        let c = newest_of(p, cfg, cli)
+        learn_pristine(p, mut c, mut out)
+        out.clis.push(c)
+    }
+    if s.npx.len() > 0 {
+        let (found, trouble) = npx_check(p, s.npx)
+        out.npx = found
+        out.npx_trouble = trouble
+    }
+    out
+}
+
+/// Every CLI named by a marker, once.
+pub fn Scan.cli_names(s: aluco.Scan) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in s.copies { if c.marker is .Some(m) { if !out.contains(m.0) { out.push(m.0.clone()) } } }
+    out.sort()
+    out
+}
+
+priv fn newest_of(p: aluco.Place, cfg: aluco.Config, cli: str) -> aluco.CliCheck needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let .Some(repo) = cfg.repo_of(cli) else {
+        return CliCheck { name: cli.clone(), trouble: "Aluco doesn't know where $cli is released. Add its repo to your config" }
+    }
+    let r = p.run(p.home, "git", ["-c", "credential.helper=", "ls-remote", "--tags", "--refs", "https://github.com/$repo"], 20)
+    if !r.ok { return CliCheck { name: cli.clone(), trouble: r.reason() } }
+    let newest = newest_tag(r.out)
+    CliCheck { name: cli.clone(), trouble: if newest == "" { "$repo has no releases" } else { "" }, newest }
+}
+
+/// The newest `vX.Y.Z` in `git ls-remote --tags` output. Pre-releases don't count.
+pub fn newest_tag(text: str) -> str {
+    let best = ""
+    for line in text.lines() {
+        let at = line.find("refs/tags/v") ?? line.len()
+        if at == line.len() { continue }
+        let v = line[at + 11..line.len()].trim()
+        if v.len() == 0 || v.byte(0) < '0' || v.byte(0) > '9' || v.contains("-") { continue }
+        if best == "" || newer(v, best) { best = v.clone() }
+    }
+    best
+}
+
+@derive(std.Json)
+priv struct NpxAnswer {
+    priv name: str = ""
+    priv status: str = ""
+    priv hash: str = ""
+    priv error: str = ""
+}
+
+/// Runs npx's own check. It leaves with a failure code when something is outdated, so the JSON
+/// it prints decides.
+priv fn npx_check(p: aluco.Place, have: [aluco.NpxEntry]) -> (Vec<aluco.NpxCheck>, str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let r = p.run(p.home, "npx", ["-y", "skills", "check", "-g", "--json"], 90)
+    let answers: Vec<aluco.NpxAnswer> = std.json.decode(json_part(r.out)) catch { std.json.Bad { .. } => { return ([], r.reason()) } }
+    let out: Vec<aluco.NpxCheck> = []
+    for a in answers {
+        let c = NpxCheck { name: a.name.clone() }
+        for h in have { if h.name == a.name { c.hash = h.hash.clone() } }
+        if a.status == "up_to_date" {}
+        else if a.status == "outdated" || a.status == "update_available" { c.update = true }
+        else { c.trouble = if a.error != "" { a.error.clone() } else { "npx skills said ${a.status}" } }
+        out.push(c)
+    }
+    (out, "")
+}
+
+/// The JSON list at the end of output that starts with other words.
+pub fn json_part(text: str) -> str {
+    let from: u64 = 0
+    for line in text.lines() {
+        if line.starts_with("[") || (line.len() > 0 && line.byte(0) == '{') { return text[from..text.len()].clone() }
+        from += line.len() + 1
+    }
+    text.clone()
+}
+
+/// Installs the CLI's skills into a throwaway home and remembers what it wrote, unless this
+/// version is known already. Fills in the CLI's version, which some only say in their marker.
+priv fn learn_pristine(p: aluco.Place, mut c: aluco.CliCheck, mut out: aluco.Checked) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } {
+    let .Some(path) = p.which(c.name) else { return }
+    c.version = p.version_of(path)
+    if c.version != "" { for x in out.pristine { if x.cli == c.name && x.version == c.version { return } } }
+    try {
+        let home = trial_home(p)?
+        let r = p.run(home, path, ["skill", "install"], 30)
+        let wrote = if r.ok { installed_by(home, c.name)? } else { [] }
+        std.sys.Fs.remove_tree(home)?
+        if !r.ok { c.trial = r.reason() }
+        out.pristine.retain { x => x.cli != c.name || !(wrote.any { w => w.version == x.version && w.skill == x.skill }) }
+        for w in wrote {
+            if c.version == "" { c.version = w.version.clone() }
+            out.pristine.push(w.clone())
+        }
+    } catch { std.sys.IoError { kind, path } => c.trial = "${p.short(path)}: ${kind.message()}" }
+}
+
+/// What `cli` left in a trial home, one for each skill.
+priv fn installed_by(home: str, cli: str) -> Vec<aluco.Pristine> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<aluco.Pristine> = []
+    let root = std.path.join(home, ".agents/skills")
+    for e in std.sys.Fs.list(root)? {
+        if !(e.kind is .Dir) { continue }
+        let dir = std.path.join(root, e.name)
+        if read_marker(read_or_empty(std.path.join(dir, ".$cli-managed"))?) is .Some(m) {
+            out.push(Pristine { cli: cli.clone(), version: m.1.clone(), skill: e.name.clone(), print: Tree.read(dir)?.fingerprint() })
+        }
+    }
+    out
+}
+
+/// A new, empty home folder for a trial. It has the agents' folders, because installers look for
+/// those to decide where to put their links.
+pub fn trial_home(p: aluco.Place) -> str needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
+    let home = std.path.join(p.state, "trial-${token()}")
+    for d in [".claude/skills", ".agents/skills", ".codex", ".gemini", ".grok", ".craze"] {
+        std.sys.Fs.make_dir_all(std.path.join(home, d))?
+    }
+    home
+}
+
+/// Eight random letters and digits, for names that mustn't clash.
+pub fn token() -> str needs { std.sys.Random } {
+    let b = std.sys.Random.bytes(4) catch { std.os.Errno { .. } => [0u8, 0, 0, 0].to_vec() }
+    std.enc.hex_str(b)
+}

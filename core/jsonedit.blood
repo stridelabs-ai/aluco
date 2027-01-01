@@ -1,0 +1,365 @@
+/// Small edits to a JSON settings file that leave every other byte alone: comments, blank lines,
+/// key order, indentation and line endings stay as you wrote them. It also reads the `//` and
+/// `/* */` comments and trailing commas that some agents allow in their settings.
+namespace aluco
+
+pub enum JsonEditError {
+    /// The file isn't JSON from byte `at` on.
+    Malformed { at: u64 }
+    /// Something at `path` isn't the object or list this edit needs.
+    WrongKind { path: str }
+}
+
+impl Show for aluco.JsonEditError {
+    fn show(e: Self, mut s: str) {
+        match e {
+            .Malformed { at } => s.push("it isn't valid JSON (at byte $at)")
+            .WrongKind { path } => s.push("$path isn't the kind of value expected there")
+        }
+    }
+}
+
+/// One member of an object, or one item of a list (then `key` is empty).
+priv struct Entry {
+    key: str
+    /// Where the entry starts: its key, or its value in a list.
+    at: u64
+    value: u64
+    end: u64
+}
+
+/// An object or a list, found in the text.
+priv struct Holder {
+    open: u64
+    close: u64
+    entries: Vec<Entry>
+}
+
+priv fn byte_at(src: [u8], at: u64) -> u8 { if at < src.len() { src[at] } else { 0 } }
+
+/// The first byte at or after `at` that isn't white space or a comment.
+priv fn skip_blank(src: [u8], at: u64) -> u64 fails { aluco.JsonEditError } {
+    let i = at
+    while i < src.len() {
+        let c = src[i]
+        if c == ' ' || c == '\t' || c == '\n' || c == '\r' { i += 1 }
+        else if c == '/' && byte_at(src, i + 1) == '/' {
+            while i < src.len() && src[i] != '\n' { i += 1 }
+        } else if c == '/' && byte_at(src, i + 1) == '*' {
+            let j = i + 2
+            while j < src.len() && !(src[j] == '*' && byte_at(src, j + 1) == '/') { j += 1 }
+            if j >= src.len() { fail JsonEditError.Malformed { at: i } }
+            i = j + 2
+        } else { break }
+    }
+    i
+}
+
+/// The byte after the string that starts at `at`.
+priv fn string_end(src: [u8], at: u64) -> u64 fails { aluco.JsonEditError } {
+    if byte_at(src, at) != '"' { fail JsonEditError.Malformed { at } }
+    let i = at + 1
+    while i < src.len() {
+        if src[i] == '\\' { i += 2 }
+        else if src[i] == '"' { return i + 1 }
+        else { i += 1 }
+    }
+    fail JsonEditError.Malformed { at }
+}
+
+/// The byte after the value that starts at `at`.
+priv fn value_end(src: [u8], at: u64) -> u64 fails { aluco.JsonEditError } {
+    let c = byte_at(src, at)
+    if c == '"' { return string_end(src, at)? }
+    if c == '{' || c == '[' { return holder_at(src, at)?.close + 1 }
+    let i = at
+    while i < src.len() {
+        let b = src[i]
+        if b == ',' || b == '}' || b == ']' || b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '/' { break }
+        i += 1
+    }
+    if i == at { fail JsonEditError.Malformed { at } }
+    i
+}
+
+/// Reads the object or list that opens at `at`.
+priv fn holder_at(src: [u8], at: u64) -> Holder fails { aluco.JsonEditError } {
+    let object = byte_at(src, at) == '{'
+    if !object && byte_at(src, at) != '[' { fail JsonEditError.Malformed { at } }
+    let closer: u8 = if object { '}' } else { ']' }
+    let entries: Vec<Entry> = []
+    let i = skip_blank(src, at + 1)?
+    while byte_at(src, i) != closer {
+        let start = i
+        let key = ""
+        if object {
+            let after = string_end(src, i)?
+            key = std.json.decode<str>(std.bytes.to_str(src[i..after]) ?? "") catch { std.json.Bad { .. } => { fail JsonEditError.Malformed { at: start } } }
+            i = skip_blank(src, after)?
+            if byte_at(src, i) != ':' { fail JsonEditError.Malformed { at: i } }
+            i = skip_blank(src, i + 1)?
+        }
+        let value = i
+        let end = value_end(src, value)?
+        entries.push(Entry { key: move key, at: start, value, end })
+        i = skip_blank(src, end)?
+        if byte_at(src, i) == ',' { i = skip_blank(src, i + 1)? }
+        else if byte_at(src, i) != closer { fail JsonEditError.Malformed { at: i } }
+    }
+    Holder { open: at, close: i, entries }
+}
+
+/// The whole file's outermost object, past a byte order mark.
+priv fn root_of(src: [u8]) -> Holder fails { aluco.JsonEditError } {
+    let from: u64 = if src.len() >= 3 && src[0] == 0xEF && src[1] == 0xBB && src[2] == 0xBF { 3 } else { 0 }
+    let at = skip_blank(src, from)?
+    if byte_at(src, at) != '{' { fail JsonEditError.WrongKind { path: "the file" } }
+    let h = holder_at(src, at)?
+    let after = skip_blank(src, h.close + 1)?
+    if after != src.len() { fail JsonEditError.Malformed { at: after } }
+    h
+}
+
+priv fn line_start(src: [u8], at: u64) -> u64 {
+    let i = at
+    while i > 0 && src[i - 1] != '\n' { i -= 1 }
+    i
+}
+
+/// The white space at the start of the line that holds `at`.
+priv fn indent_at(src: [u8], at: u64) -> str {
+    let from = line_start(src, at)
+    let i = from
+    while i < src.len() && (src[i] == ' ' || src[i] == '\t') { i += 1 }
+    std.bytes.to_str(src[from..i]) ?? ""
+}
+
+/// One step of indentation in this file: the first indented line's, or two spaces.
+priv fn indent_step(src: [u8]) -> str {
+    let i: u64 = 0
+    while i < src.len() {
+        if src[i] == '\n' {
+            let j = i + 1
+            while j < src.len() && (src[j] == ' ' || src[j] == '\t') { j += 1 }
+            if j > i + 1 && byte_at(src, j) == '"' { return std.bytes.to_str(src[i + 1..j]) ?? "  " }
+        }
+        i += 1
+    }
+    "  "
+}
+
+priv fn newline_of(src: [u8]) -> str {
+    for i in 1..src.len() { if src[i] == '\n' { return if src[i - 1] == '\r' { "\r\n" } else { "\n" } } }
+    "\n"
+}
+
+priv fn has_newline(src: [u8], from: u64, to: u64) -> bool {
+    for i in from..to { if src[i] == '\n' { return true } }
+    false
+}
+
+/// `src` with the bytes from `from` to `to` replaced by `with`.
+priv fn splice(src: [u8], from: u64, to: u64, with: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(src.len() + with.len())
+    out.push_bytes(src[0..from])
+    out.push_str(with)
+    out.push_bytes(src[to..src.len()])
+    out.to_str() ?? ""
+}
+
+/// Adds `entry` (a whole member or item) at the end of `h`.
+priv fn append_entry(src: [u8], h: Holder, entry: str) -> str fails { aluco.JsonEditError } {
+    let nl = newline_of(src)
+    let n = h.entries.len()
+    if n == 0 {
+        let outer = indent_at(src, h.open)
+        let inner = "$outer${indent_step(src)}"
+        // A comment inside the empty braces stays where it is.
+        if skip_blank(src, h.open + 1)? == h.close && !has_comment(src, h.open + 1, h.close) {
+            return splice(src, h.open + 1, h.close, "$nl$inner$entry$nl$outer")
+        }
+        let from = if has_newline(src, h.open, h.close) { line_start(src, h.close) } else { h.close }
+        return splice(src, from, from, if from == h.close { "$nl$inner$entry$nl$outer" } else { "$inner$entry$nl" })
+    }
+    let last_end = h.entries[n - 1].end
+    let last_at = h.entries[n - 1].at
+    let next = skip_blank(src, last_end)?
+    let trailing = byte_at(src, next) == ','
+    let comma = if trailing { "," } else { "" }
+    if has_newline(src, h.open, last_at) {
+        let pad = indent_at(src, last_at)
+        // After a trailing comma or a comment on the last line, go to the end of that line.
+        let after = if trailing { next + 1 } else { last_end }
+        let eol = after
+        while eol < h.close && src[eol] != '\n' { eol += 1 }
+        if eol < h.close && byte_at(src, eol - 1) == '\r' { eol -= 1 }
+        if trailing { return splice(src, eol, eol, "$nl$pad$entry$comma") }
+        let same_line = std.bytes.to_str(src[last_end..eol]) ?? ""
+        return splice(src, last_end, eol, ",$same_line$nl$pad$entry")
+    }
+    if trailing { return splice(src, next + 1, next + 1, " $entry,") }
+    splice(src, last_end, last_end, ", $entry")
+}
+
+priv fn has_comment(src: [u8], from: u64, to: u64) -> bool {
+    for i in from..to { if src[i] == '/' { return true } }
+    false
+}
+
+/// Takes entry `k` out of `h`, with its comma.
+priv fn remove_entry(src: [u8], h: Holder, k: u64) -> str fails { aluco.JsonEditError } {
+    let e_at = h.entries[k].at
+    let e_end = h.entries[k].end
+    let after = skip_blank(src, e_end)?
+    let comma = byte_at(src, after) == ','
+    let from_line = line_start(src, e_at)
+    let alone_before = skip_spaces(src, from_line) == e_at
+    let line_end = if comma { after + 1 } else { e_end }
+    while line_end < src.len() && src[line_end] != '\n' { line_end += 1 }
+    let tail_from = if comma { after + 1 } else { e_end }
+    let alone_after = line_end <= h.close && skip_blank(src, tail_from)? >= line_end
+    let last = k + 1 == h.entries.len()
+    if h.entries.len() == 1 && !has_comment(src, h.open + 1, e_at) && !has_comment(src, e_end, h.close) {
+        return splice(src, h.open + 1, h.close, "")
+    }
+    if alone_before && alone_after && line_end < src.len() {
+        let out = splice(src, from_line, line_end + 1, "")
+        if last && !comma && k > 0 {
+            // The entry before it is last now, so its comma goes too.
+            let prev = skip_blank(src, h.entries[k - 1].end)?
+            return splice(out, prev, prev + 1, "")
+        }
+        return out
+    }
+    if !last { return splice(src, e_at, h.entries[k + 1].at, "") }
+    let from = if k > 0 { h.entries[k - 1].end } else { h.open + 1 }
+    splice(src, from, if comma && k > 0 { after } else { e_end }, "")
+}
+
+priv fn skip_spaces(src: [u8], at: u64) -> u64 {
+    let i = at
+    while i < src.len() && (src[i] == ' ' || src[i] == '\t') { i += 1 }
+    i
+}
+
+priv fn entry_named(h: Holder, key: str) -> Option<u64> {
+    // A repeated key: the last one is the one a JSON reader keeps.
+    let found: Option<u64> = .None
+    for i in 0..h.entries.len() { if h.entries[i].key == key { found = .Some(i) } }
+    found
+}
+
+priv fn holder_of(src: [u8], h: Holder, i: u64, opener: u8, name: str) -> Holder fails { aluco.JsonEditError } {
+    let at = h.entries[i].value
+    if byte_at(src, at) != opener { fail JsonEditError.WrongKind { path: name.clone() } }
+    holder_at(src, at)?
+}
+
+priv fn or_empty(text: str) -> str { if text.trim().len() == 0 { "{}\n" } else { text.clone() } }
+
+/// Sets `group.key` to the string `value`, adding `group` when it isn't there.
+pub fn json_set_in(text: str, group: str, key: str, value: str) -> str fails { aluco.JsonEditError } {
+    let full = or_empty(text)
+    let src: [u8] = full
+    let root = root_of(src)?
+    let member = "${std.json.encode(key)}: ${std.json.encode(value)}"
+    let .Some(g) = entry_named(root, group) else {
+        let step = indent_step(src)
+        let pad = if root.entries.len() > 0 && has_newline(src, root.open, root.entries[0].at) { indent_at(src, root.entries[0].at) } else { step.clone() }
+        let nl = newline_of(src)
+        return append_entry(src, root, "${std.json.encode(group)}: {$nl$pad$step$member$nl$pad}")?
+    }
+    let h = holder_of(src, root, g, '{', group)?
+    if entry_named(h, key) is .Some(i) {
+        return splice(src, h.entries[i].value, h.entries[i].end, std.json.encode(value))
+    }
+    append_entry(src, h, member)?
+}
+
+/// Takes `group.key` out. A file without it comes back unchanged.
+pub fn json_remove_in(text: str, group: str, key: str) -> str fails { aluco.JsonEditError } {
+    if text.trim().len() == 0 { return text.clone() }
+    let src: [u8] = text
+    let root = root_of(src)?
+    let .Some(g) = entry_named(root, group) else { return text.clone() }
+    let h = holder_of(src, root, g, '{', group)?
+    let .Some(i) = entry_named(h, key) else { return text.clone() }
+    remove_entry(src, h, i)?
+}
+
+/// Adds the string `item` to the list `name`, adding the list when it isn't there.
+pub fn json_list_add(text: str, name: str, item: str) -> str fails { aluco.JsonEditError } {
+    let full = or_empty(text)
+    let src: [u8] = full
+    let root = root_of(src)?
+    let quoted = std.json.encode(item)
+    let .Some(g) = entry_named(root, name) else {
+        let step = indent_step(src)
+        let pad = if root.entries.len() > 0 && has_newline(src, root.open, root.entries[0].at) { indent_at(src, root.entries[0].at) } else { step.clone() }
+        let nl = newline_of(src)
+        return append_entry(src, root, "${std.json.encode(name)}: [$nl$pad$step$quoted$nl$pad]")?
+    }
+    let h = holder_of(src, root, g, '[', name)?
+    if item_index(src, h, item) is .Some(_) { return full.clone() }
+    append_entry(src, h, quoted)?
+}
+
+/// Takes the string `item` out of the list `name`.
+pub fn json_list_remove(text: str, name: str, item: str) -> str fails { aluco.JsonEditError } {
+    if text.trim().len() == 0 { return text.clone() }
+    let src: [u8] = text
+    let root = root_of(src)?
+    let .Some(g) = entry_named(root, name) else { return text.clone() }
+    let h = holder_of(src, root, g, '[', name)?
+    let .Some(i) = item_index(src, h, item) else { return text.clone() }
+    remove_entry(src, h, i)?
+}
+
+priv fn item_index(src: [u8], h: Holder, item: str) -> Option<u64> {
+    for i in 0..h.entries.len() {
+        if string_value(src, h.entries[i]) is .Some(v) && v == item { return .Some(i) }
+    }
+    .None
+}
+
+priv fn string_value(src: [u8], e: Entry) -> Option<str> {
+    if byte_at(src, e.value) != '"' { return .None }
+    let raw = std.bytes.to_str(src[e.value..e.end]) ?? ""
+    try std.json.decode<str>(raw)
+}
+
+/// The strings in the object `group`, as key and value pairs.
+pub fn json_strings_in(text: str, group: str) -> Vec<(str, str)> fails { aluco.JsonEditError } {
+    if text.trim().len() == 0 { return [] }
+    let src: [u8] = text
+    let root = root_of(src)?
+    let .Some(g) = entry_named(root, group) else { return [] }
+    let h = holder_of(src, root, g, '{', group)?
+    let out: Vec<(str, str)> = []
+    for e in h.entries { if string_value(src, e) is .Some(v) { out.push((e.key.clone(), v.clone())) } }
+    out
+}
+
+/// The strings in the list `name`.
+pub fn json_list(text: str, name: str) -> Vec<str> fails { aluco.JsonEditError } {
+    if text.trim().len() == 0 { return [] }
+    let src: [u8] = text
+    let root = root_of(src)?
+    let .Some(g) = entry_named(root, name) else { return [] }
+    let h = holder_of(src, root, g, '[', name)?
+    let out: Vec<str> = []
+    for e in h.entries { if string_value(src, e) is .Some(v) { out.push(v.clone()) } }
+    out
+}
+
+/// The keys of the object `group` whose value is `true`.
+pub fn json_true_in(text: str, group: str) -> Vec<str> fails { aluco.JsonEditError } {
+    if text.trim().len() == 0 { return [] }
+    let src: [u8] = text
+    let root = root_of(src)?
+    let .Some(g) = entry_named(root, group) else { return [] }
+    let h = holder_of(src, root, g, '{', group)?
+    let out: Vec<str> = []
+    for e in h.entries { if std.bytes.eq(src[e.value..e.end], "true") { out.push(e.key.clone()) } }
+    out
+}

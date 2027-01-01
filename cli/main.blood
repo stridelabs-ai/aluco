@@ -1,0 +1,105 @@
+/// `aluco`: see, switch and update the skills your coding agents use.
+namespace aluco_cli
+
+@derive(cli.Command)
+priv struct Everywhere {
+    @cli.Command(last_wins: true, value_name: "DIR", help: "Use DIR as the home folder for everything, so a trial can't touch your setup (or set ALUCO_ROOT)")
+    priv root: Option<str>,
+    @cli.Command(help: "Print JSON")
+    priv json: bool,
+}
+
+@derive(cli.Command, Copy)
+priv enum Verb {
+    @cli.Command(help: "What each agent loads, and how each skill compares with where it came from")
+    Status,
+    @cli.Command(help: "Skills that behave differently from one agent to the next, or can't work")
+    Problems {
+        @cli.Command(help: "Include the ones you ignored")
+        all: bool,
+    },
+    @cli.Command(help: "Check for newer copies and list what's behind. Changes nothing")
+    Updates {
+        @cli.Command(long: "last", help: "Show the last check instead of checking now")
+        last: bool,
+    },
+}
+
+@derive(cli.Command)
+priv struct Args {
+    priv everywhere: Everywhere,
+    priv verb: Verb,
+}
+
+/// Something the person needs to know, in a sentence, and the code to leave with.
+pub struct Stop {
+    pub message: str
+    pub code: u8 = 1
+}
+
+priv fn say(text: str) needs { std.sys.Stdio } {
+    let _ = std.sys.Stdio.write_out_or_broken_pipe(text) catch { std.sys.IoError { .. } => false }
+}
+
+/// The time in unix seconds.
+priv fn now() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000_000 }
+
+priv fn place(root: Option<str>) -> aluco.Place needs { std.sys.Env, std.sys.Fs } fails { Stop } {
+    aluco.Place.find(root) catch {
+        aluco.PlaceError.NoHome => fail Stop { message: "HOME isn't set, so Aluco can't find your agents. Set it, or pass --root" }
+        aluco.PlaceError.BadRoot { path } => fail Stop { message: "--root needs the full path of a folder that exists, and $path isn't one" }
+    }
+}
+
+priv fn config(p: aluco.Place) -> aluco.Config needs { std.sys.Fs } fails { Stop } {
+    aluco.Config.read(p) catch { aluco.ConfigError { message } => fail Stop { message: "Your Aluco settings have a problem: $message" } }
+}
+
+priv fn run(a: Args) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Random } fails { Stop } {
+    let p = place(a.everywhere.root)?
+    let json = a.everywhere.json
+    let cfg = config(p)?
+    match a.verb {
+        .Status => {
+            let st = aluco.build_status(p, cfg, aluco.Scan.read(p), aluco.Checked.read(p), now())
+            say(if json { "${std.json.encode(st)}\n" } else { status_text(st) })
+        }
+        .Problems { all } => {
+            let st = aluco.build_status(p, cfg, aluco.Scan.read(p), aluco.Checked.read(p), now())
+            say(if json { "${std.json.encode(st.problems)}\n" } else { problems_text(st, all) })
+        }
+        .Updates { last } => {
+            let scan = aluco.Scan.read(p)
+            let checked = aluco.Checked.read(p)
+            if !last {
+                checked = aluco.check(p, cfg, scan, now())
+                checked.save(p) catch { std.sys.IoError { kind, path } => fail Stop { message: "The check couldn't be saved in ${p.short(path)}: ${kind.message()}" } }
+            }
+            let st = aluco.build_status(p, cfg, scan, checked, now())
+            say(if json { "${std.json.encode(st)}\n" } else { updates_text(st) })
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Process.ignore_sigpipe()
+        answer()
+    }
+}
+
+priv fn answer() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Random } {
+    let spec = cli.with_version(cli.describe<Args>("aluco"), "aluco ${aluco.VERSION}")
+    let args: Args = try {
+        let m = cli.matches_bytes(move spec, std.os.args_bytes().view_of())?
+        cli.Command.decode<Args>(m, cli.ROOT_CMD)?
+    } catch {
+        cli.Usage { kind, message, .. } => {
+            if kind is .Error { std.sys.Stdio.eprintln(message.trim_end()); return 2 }
+            say(message)
+            return 0
+        }
+    }
+    try { run(args)? } catch { Stop { message, code } => { std.sys.Stdio.eprintln(message); return code } }
+    0
+}

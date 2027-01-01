@@ -1,0 +1,159 @@
+/// The command's answers as text. Every function here only builds strings, so tests can read them.
+namespace aluco_cli
+
+/// Columns padded to line up, two spaces apart, with nothing trailing.
+pub fn columns(rows: [Vec<str>]) -> str {
+    let widths: Vec<u64> = []
+    for r in rows {
+        for i in 0..r.len() {
+            let w = wide(r[i])
+            if i >= widths.len() { widths.push(w) } else if w > widths[i] { widths[i] = w }
+        }
+    }
+    let out = ""
+    for r in rows {
+        let line = ""
+        for i in 0..r.len() {
+            line.push(r[i])
+            if i + 1 < r.len() { for _ in wide(r[i])..widths[i] + 2 { line.push(" ") } }
+        }
+        out.push(line.trim_end())
+        out.push("\n")
+    }
+    out
+}
+
+/// Characters, near enough for lining up: continuation bytes don't count.
+priv fn wide(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() { if s.byte(i) & 0xC0 != 0x80 { n += 1 } }
+    n
+}
+
+pub fn start_word(c: aluco.Cell) -> str {
+    if c.twice { return "twice" }
+    match c.start {
+        .Auto => if c.ignores_manual { "auto!" } else { "auto" }
+        .Manual => "manual"
+        .Off => "off"
+        .Missing => "none"
+    }
+}
+
+pub fn fresh_word(k: aluco.Skill) -> str {
+    match k.freshness {
+        .Current => "up to date"
+        .Update => "update available"
+        .BehindCli => "behind its CLI"
+        .CliBehind => "its CLI is behind"
+        .Edited => "edited here"
+        .Failed => "check failed"
+        .Local => "local folder"
+        .Unchecked => "not checked"
+        .Elsewhere => if k.installer is .Plugin { "with its plugin" } else { "kept by Omarchy" }
+        .Unknown => "can't tell"
+    }
+}
+
+pub fn can_update(f: aluco.Freshness) -> bool { f is .Update || f is .BehindCli }
+
+pub fn is_behind(f: aluco.Freshness) -> bool { f is .Update || f is .BehindCli || f is .CliBehind }
+
+priv fn s_if(n: u64) -> str { if n == 1 { "" } else { "s" } }
+
+pub fn status_text(st: aluco.Status) -> str {
+    let out = ""
+    let m = st.machine
+    out.push("${m.host}  ${m.os}${if m.sandbox { "  (sandbox ${m.home})" } else { "" }}\n\n")
+    if st.skills.len() == 0 { out.push("No skills are installed here yet.\n") }
+    let rows: Vec<Vec<str>> = []
+    let head: Vec<str> = ["SKILL"]
+    for a in st.agents { head.push(a.id.upper()) }
+    head.push("INSTALLED BY")
+    head.push("VERSION")
+    rows.push(head)
+    let behind: u64 = 0
+    for k in st.skills {
+        let r: Vec<str> = [k.name.clone()]
+        for c in k.cells { r.push(start_word(c)) }
+        r.push(by_word(k))
+        r.push(fresh_word(k))
+        if is_behind(k.freshness) { behind += 1 }
+        rows.push(r)
+    }
+    if st.skills.len() > 0 { out.push(columns(rows)) }
+    let open = open_problems(st)
+    out.push("\n${st.skills.len()} skill${s_if(st.skills.len())}, $behind behind, $open problem${s_if(open)}.")
+    if open > 0 { out.push(" See: aluco problems") }
+    out.push("\n")
+    if st.checked_at == 0 && st.skills.len() > 0 { out.push("Nothing has been checked for updates yet. Run: aluco updates\n") }
+    let absent: Vec<str> = []
+    for a in st.agents { if !a.installed { absent.push(a.label.clone()) } }
+    if absent.len() > 0 { out.push("Not installed here: ${aluco.and_list(absent)}.\n") }
+    for a in st.agents { if a.trouble != "" { out.push("${a.settings} can't be read: ${a.trouble}\n") } }
+    out
+}
+
+pub fn open_problems(st: aluco.Status) -> u64 {
+    let n: u64 = 0
+    for p in st.problems { if !p.ignored { n += 1 } }
+    n
+}
+
+pub fn by_word(k: aluco.Skill) -> str {
+    match k.installer {
+        .Cli => k.source.clone()
+        .Npx => "npx"
+        .Omarchy => "Omarchy"
+        .Plugin => "${k.source} plugin"
+        .Unknown => "unknown"
+    }
+}
+
+pub fn problems_text(st: aluco.Status, all: bool) -> str {
+    let out = ""
+    let hidden: u64 = 0
+    let n: u64 = 0
+    for p in st.problems {
+        if p.ignored && !all { hidden += 1; continue }
+        n += 1
+        if n > 1 { out.push("\n") }
+        out.push("$n. ${p.title}${if p.ignored { "  (ignored)" } else { "" }}\n   ${p.detail}\n")
+        if p.skills.len() > 1 { out.push("   Skills: ${std.text.join(p.skills, ", ")}\n") }
+        for i in 0..p.lines.len() {
+            if i == 5 { out.push("   ... and ${p.lines.len() - 5} more lines\n"); break }
+            let l = p.lines[i]
+            out.push("   ${l.file}${if l.line > 0 { ":${l.line}" } else { "" }}${if l.text != "" { "  ${l.text}" } else { "" }}\n")
+        }
+        if p.remedy.file != "" {
+            out.push("   Add ${p.remedy.file}:\n")
+            for line in p.remedy.content.lines() { out.push("      $line\n") }
+        }
+        if p.remedy.args.len() > 0 { out.push("   ${p.remedy.label}: aluco ${std.text.join(p.remedy.args, " ")}\n") }
+        out.push("   To hide this: aluco ignore ${p.id}\n")
+    }
+    if n == 0 { out.push("No problems found.\n") }
+    if hidden > 0 { out.push("\n$hidden ignored. See them with: aluco problems --all\n") }
+    out
+}
+
+pub fn updates_text(st: aluco.Status) -> str {
+    let out = ""
+    let ready: Vec<Vec<str>> = []
+    let cli: Vec<Vec<str>> = []
+    let alone: Vec<Vec<str>> = []
+    let fine: u64 = 0
+    for k in st.skills {
+        let third = if k.third_party { " (third-party, so read it first)" } else { "" }
+        if can_update(k.freshness) { ready.push([k.name.clone(), "${k.detail}$third", k.runs.clone()]) }
+        else if k.freshness is .CliBehind { cli.push([k.name.clone(), k.detail.clone(), if k.runs == "" { "upgrade ${k.source}" } else { k.runs.clone() }]) }
+        else if k.freshness is .Current || k.freshness is .Elsewhere { fine += 1 }
+        else { alone.push([k.name.clone(), k.detail.clone()]) }
+    }
+    if ready.len() > 0 { out.push("Ready to update\n\n${columns(ready)}\n") }
+    if cli.len() > 0 { out.push("The CLI itself is behind, so upgrade it first\n\n${columns(cli)}\n") }
+    if alone.len() > 0 { out.push("Left alone\n\n${columns(alone)}\n") }
+    if ready.len() == 0 && cli.len() == 0 { out.push("Nothing is behind.\n") }
+    out.push("$fine skill${s_if(fine)} up to date.\n")
+    out
+}

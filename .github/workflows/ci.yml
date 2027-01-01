@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The command, built and tested on both CPU types a release covers.
+  command:
+    name: Command (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.5"
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-19 lld-19 strace
+      - run: make setup
+      - run: make test
+      - run: make functional
+
+  # The same on Arch, which Omarchy is built on.
+  command-arch:
+    name: Command (Arch)
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    timeout-minutes: 15
+    steps:
+      - run: pacman -Syu --noconfirm --needed base-devel clang lld git uv python strace
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: make setup
+      - run: make test
+      - run: make functional
+
+  ci-success:
+    needs: [command, command-arch]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: python3 tools/ci_gate.py
+        env:
+          NEEDS: ${{ toJSON(needs) }}

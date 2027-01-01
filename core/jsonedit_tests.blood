@@ -1,0 +1,104 @@
+namespace aluco
+
+priv const SETTINGS: str = """
+{
+    // my settings
+    "model": "opus",   // keep this one
+    "skillOverrides": {
+        "deploy": "off", // too eager
+        "review": "name-only"
+    },
+
+    "hooks": { "Stop": [ {"run": "x"} ] }
+}
+"""
+
+test "switching one skill changes one line and keeps comments and order" {
+    let out = json_set_in(SETTINGS, "skillOverrides", "release", "off")?
+    let want = SETTINGS.replace("        \"review\": \"name-only\"\n", "        \"review\": \"name-only\",\n        \"release\": \"off\"\n")
+    assert out == want
+}
+
+test "switching it back gives the same bytes" {
+    let out = json_set_in(SETTINGS, "skillOverrides", "release", "off")?
+    assert json_remove_in(out, "skillOverrides", "release")? == SETTINGS
+}
+
+test "a value that's there is replaced in place" {
+    let out = json_set_in(SETTINGS, "skillOverrides", "review", "off")?
+    assert out == SETTINGS.replace("name-only", "off")
+}
+
+test "removing the first entry keeps the comments of the others" {
+    let out = json_remove_in(SETTINGS, "skillOverrides", "deploy")?
+    assert !out.contains("deploy")
+    assert out.contains("\"review\": \"name-only\"\n    },")
+    assert out.contains("// keep this one")
+}
+
+test "a missing group is added at the end, in the file's own indentation" {
+    let out = json_set_in("{\n\t\"a\": 1\n}\n", "skillOverrides", "x", "off")?
+    assert out == "{\n\t\"a\": 1,\n\t\"skillOverrides\": {\n\t\t\"x\": \"off\"\n\t}\n}\n"
+}
+
+test "an empty or missing file becomes a small valid one" {
+    assert json_set_in("", "skillOverrides", "x", "off")? == "{\n  \"skillOverrides\": {\n    \"x\": \"off\"\n  }\n}\n"
+    assert json_list_add("{}", "exclude", "x")? == "{\n  \"exclude\": [\n    \"x\"\n  ]\n}"
+}
+
+test "lists on one line stay on one line" {
+    let t = "{\"exclude\": [\"a\", \"b\"], \"entries\": []}"
+    let out = json_list_add(t, "exclude", "c")?
+    assert out == "{\"exclude\": [\"a\", \"b\", \"c\"], \"entries\": []}"
+    assert json_list_remove(out, "exclude", "c")? == t
+    assert json_list_remove(out, "exclude", "a")? == "{\"exclude\": [\"b\", \"c\"], \"entries\": []}"
+    assert json_list_add(t, "exclude", "a")? == t
+}
+
+test "trailing commas and Windows line endings are kept" {
+    let t = "{\r\n  \"exclude\": [\r\n    \"a\",\r\n  ],\r\n}\r\n"
+    let out = json_list_add(t, "exclude", "b")?
+    assert out == "{\r\n  \"exclude\": [\r\n    \"a\",\r\n    \"b\",\r\n  ],\r\n}\r\n"
+    assert json_list_remove(out, "exclude", "b")? == t
+}
+
+test "a broken file is refused, not rewritten" {
+    let bad = try json_set_in("{\"a\": ", "skillOverrides", "x", "off")
+    assert bad.is_err()
+    let wrong = try json_set_in("{\"skillOverrides\": 3}", "skillOverrides", "x", "off")
+    assert wrong.is_err()
+}
+
+test "strings, lists and flags read back" {
+    assert json_strings_in(SETTINGS, "skillOverrides")?.len() == 2
+    assert json_true_in("{\"enabledPlugins\":{\"craze@c\":true,\"x@y\":false}}", "enabledPlugins")? == ["craze@c"]
+    assert json_list("{\"exclude\":[\"a\\u0062\"]}", "exclude")? == ["ab"]
+}
+
+/// Builds an object in one of several layouts, so the edits meet odd spacing.
+priv fn odd_settings(mut t: std.Tape) -> str {
+    let gap = ["", " ", "\n", "\n  ", " /* c */ ", "\n  // c\n  "]
+    let s = "{"
+    let n = t.pick(4)
+    for i in 0..n {
+        s.push(gap[t.pick(6)])
+        s.push("\"k$i\"")
+        s.push([":", " : "][t.pick(2)])
+        s.push(["1", "\"v, }\"", "[1, 2]", "{\"z\": null}"][t.pick(4)])
+        if i + 1 < n || t.pick(4) == 0 { s.push(",") }
+    }
+    s.push(gap[t.pick(6)])
+    s.push("}")
+    s
+}
+
+test "any edit leaves a file that reads back, with every other entry still there" (seed: u64, mut t: std.Tape) {
+    let before = odd_settings(mut t)
+    let added = json_set_in(before, "skillOverrides", "a", "off")?
+    let twice = json_set_in(added, "skillOverrides", "b", "off")?
+    assert json_strings_in(twice, "skillOverrides")?.len() == 2
+    let less = json_remove_in(twice, "skillOverrides", "b")?
+    assert json_strings_in(less, "skillOverrides")?.len() == 1
+    for i in 0..4u64 { assert before.contains("\"k$i\"") == less.contains("\"k$i\"") }
+    for c in ["// c", "/* c */"] { assert before.contains(c) == less.contains(c) }
+}
