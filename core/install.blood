@@ -120,15 +120,21 @@ pub fn Desk.plan_installs(d: aluco.Desk, steps: [aluco.Step], mut w: aluco.Work)
 priv fn Desk.plan_cli(d: aluco.Desk, cli: str, mut w: aluco.Work) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } {
     let .Some(path) = d.p.which(cli) else { w.leave(cli, "$cli isn't on this machine"); return }
     if d.cfg.repo_of(cli).is_none() { w.leave(cli, "$cli isn't one of your CLIs. Add its repo to your settings first"); return }
-    let t = d.try_out(path, ["skill", "install"], [], 30)
+    let here: Vec<str> = []
+    for c in d.s.copies { if c.marker is .Some(m) && m.0 == cli && c.plugin == "" { here.push(std.path.file_name(c.dir) ?? "") } }
+    let args: Vec<str> = ["skill", "install"]
+    // An update leaves Claude's links as they are. Without this it would make the ones you removed.
+    if here.len() > 0 && !(here.any { n => print_at(std.path.join(d.p.claude, "skills/$n")) != "absent" }) { args.push("--no-claude") }
+    let t = d.try_out(path, args, [], 30)
     if t.trouble != "" || t.wrote.len() == 0 { w.leave(cli, "$cli skill install was tried in an empty folder first, and it didn't work: ${if t.trouble != "" { t.trouble.clone() } else { "it wrote no skills" }}"); return }
     let expect: Vec<(str, str)> = []
     let any = false
+    let replaces = false
     for (name, tree) in t.wrote {
         expect.push((name.clone(), tree.fingerprint()))
         let now = marker_of(tree, cli)
         let had = d.installed(name)
-        let r = Reading { skill: name.clone(), runs: "$cli skill install", summary: "New" }
+        let r = Reading { skill: name.clone(), runs: "$cli ${std.text.join(args, " ")}", summary: "New" }
         if had is .Some(old) {
             let was = marker_of(old, cli)
             r.files = old.changes(tree)
@@ -137,12 +143,19 @@ priv fn Desk.plan_cli(d: aluco.Desk, cli: str, mut w: aluco.Work) needs { std.sy
             if d.is_edited(name) { r.warning = EDITED_WARNING.clone() }
             else if was == "" { r.warning = "The copy that's here wasn't written by $cli" }
         } else { r.files = (Tree {}).changes(tree) }
+        if r.warning != "" { replaces = true }
         any = true
         w.preview.skills.push(r)
     }
     if !any { w.leave(cli, "It's what $cli writes already"); return }
+    // Some CLIs refuse a copy with files they didn't write. By now you've seen that it's replaced,
+    // and it's saved first.
+    if replaces {
+        args.push("--force")
+        for i in 0..w.preview.skills.len() { if expect.any({ e => e.0 == w.preview.skills[i].skill }) { w.preview.skills[i].runs = "$cli ${std.text.join(args, " ")}" } }
+    }
     for (name, _) in t.wrote { d.touch_skill(name, t.places, mut w) }
-    w.actions.push(.Run { program: path, args: ["skill", "install"], npx: false, expect })
+    w.actions.push(.Run { program: path, args, npx: false, expect })
 }
 
 priv const EDITED_WARNING: str = "You changed this copy. Your version is saved first, then replaced"

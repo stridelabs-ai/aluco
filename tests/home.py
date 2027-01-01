@@ -149,7 +149,8 @@ class Home:
         self.file(".agents/.skill-lock.json", json.dumps({"version": 3, "skills": skills, "dismissed": {}}, indent=2))
 
     def cli(self, name: str, version: str, skills: dict[str, str] | None = None) -> None:
-        """A CLI that follows the skill convention: `--version`, and `skill install`, which writes
+        """A CLI that follows the skill convention: `--version`, and `skill install`, which refuses a
+        folder with files it didn't write unless it gets `--force`. It writes
         its skills into $HOME and links them for Claude."""
         lines = [f'if [ "$1" = --version ]; then echo "{name} version {version}"; exit 0; fi']
         lines.append('if [ "$1 $2" != "skill install" ]; then echo "unknown command" >&2; exit 2; fi')
@@ -157,10 +158,11 @@ class Home:
             text = f"---\nname: {skill}\ndescription: What {skill} does.\n---\n\n{body}"
             lines += [
                 f'd="$HOME/.agents/skills/{skill}"',
+                f'case " $* " in *" --force "*) ;; *) if [ -n "$(find "$d" -type f ! -name SKILL.md ! -name ".{name}-managed" 2>/dev/null)" ]; then echo "$d holds other files" >&2; exit 1; fi;; esac',
                 'rm -rf "$d"; mkdir -p "$d" "$HOME/.claude/skills"',
                 f'printf %s {shlex.quote(text)} > "$d/SKILL.md"',
                 f'echo "managed by {name} skill install ({version})" > "$d/.{name}-managed"',
-                f'ln -sfn "../../.agents/skills/{skill}" "$HOME/.claude/skills/{skill}"',
+                f'case " $* " in *" --no-claude "*) ;; *) ln -sfn "../../.agents/skills/{skill}" "$HOME/.claude/skills/{skill}";; esac',
             ]
         lines.append(f'echo "installed {name}"')
         self.tool(name, "\n".join(lines))

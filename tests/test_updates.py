@@ -80,6 +80,40 @@ def test_a_new_cli_with_the_same_skill_leaves_nothing_to_update(home):
     assert st["installers"]["clis"][0]["state"] == "current"
 
 
+def test_a_build_from_source_that_keeps_its_version(home):
+    home.cli("prox", "0.6.0", {"prox": "One.\n"})
+    home.releases(prox="0.6.0")
+    home.skill("prox", body="One.\n", cli=("prox", "0.6.0"))
+    mark(home, "prox", "prox", "0.6.0")
+    assert row(check(home), "prox")["freshness"] == "current"
+    home.cli("prox", "0.6.0", {"prox": "Two, and longer.\n"})
+    k = row(check(home), "prox")
+    assert k["freshness"] == "behind_cli" and "under the same version" in k["detail"]
+
+
+def test_an_update_leaves_out_a_link_you_removed(home):
+    home.cli("prox", "0.6.0")
+    home.skill("prox", cli=("prox", "0.5.1"), link_claude=False)
+    pre = home.run("--json", "update", "prox").json
+    assert pre["skills"][0]["runs"] == "prox skill install --no-claude"
+    home.run("update", "prox", "--yes")
+    assert "0.6.0" in home.read(".agents/skills/prox/SKILL.md")
+    assert not (home.path / ".claude/skills/prox").is_symlink()
+
+
+def test_an_update_replaces_a_copy_with_files_of_your_own_and_keeps_them(home):
+    home.cli("prox", "0.6.0")
+    home.skill("prox", cli=("prox", "0.5.1"))
+    mark(home, "prox", "prox", "0.5.1")
+    home.file(".agents/skills/prox/mine.md", "mine\n")
+    pre = home.run("--json", "update", "prox").json["skills"][0]
+    assert pre["runs"] == "prox skill install --force" and "saved first" in pre["warning"]
+    home.run("update", "prox", "--yes")
+    assert not (home.path / ".agents/skills/prox/mine.md").exists()
+    home.run("undo", "--yes")
+    assert home.read(".agents/skills/prox/mine.md") == "mine\n"
+
+
 def test_npx_skills(home):
     for s in ["gauntlet", "shed", "find-skills", "notes", "edited"]:
         home.skill(s)

@@ -33,6 +33,9 @@ pub struct Pristine {
     pub version: str = ""
     pub skill: str = ""
     pub print: str = ""
+    /// Which program file wrote it, by size and time: a build from source can change and keep its
+    /// version.
+    pub program: str = ""
 }
 
 @derive(std.Json)
@@ -211,7 +214,9 @@ pub fn json_part(text: str) -> str {
 priv fn learn_pristine(p: aluco.Place, mut c: aluco.CliCheck, mut out: aluco.Checked) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } {
     let .Some(path) = p.which(c.name) else { return }
     c.version = p.version_of(path)
-    if c.version != "" { for x in out.pristine { if x.cli == c.name && x.version == c.version { return } } }
+    let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => { return } }
+    let program = "${st.len}-${st.modified.ns}"
+    if c.version != "" { for x in out.pristine { if x.cli == c.name && x.version == c.version && x.program == program { return } } }
     try {
         let home = trial_home(p)?
         let r = p.run(home, path, ["skill", "install"], 30)
@@ -221,7 +226,7 @@ priv fn learn_pristine(p: aluco.Place, mut c: aluco.CliCheck, mut out: aluco.Che
         out.pristine.retain { x => x.cli != c.name || !(wrote.any { w => w.version == x.version && w.skill == x.skill }) }
         for w in wrote {
             if c.version == "" { c.version = w.version.clone() }
-            out.pristine.push(w.clone())
+            out.pristine.push(Pristine { program: program.clone(), ..w.clone() })
         }
     } catch { std.sys.IoError { kind, path } => c.trial = "${p.short(path)}: ${kind.message()}" }
 }
