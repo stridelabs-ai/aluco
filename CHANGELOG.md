@@ -10,3 +10,5 @@
 - Other Linux machines over SSH: `aluco machines` lists them, sets Aluco up on one without a
   password, and shows what one had when it can't be reached. `-m NAME` runs a command there, and
   `aluco compare NAME` says what differs and what would match it. The window has a page for this.
+- Skills installed from GitHub no longer read as edited when nothing changed. `npx skills` records
+  Git's number for those, not its own.

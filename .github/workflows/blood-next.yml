@@ -1,6 +1,6 @@
 # Tries the newest Blood release every week, so a break shows up before we need the upgrade. It
 # never changes the repo; the blood-upgrade skill does that on purpose.
-name: Newest Blood
+name: Newest Blood and npx skills
 
 on:
   schedule:
@@ -29,3 +29,18 @@ jobs:
       - run: scripts/try-blood.sh ${VERSION:+"$VERSION"}
         env:
           VERSION: ${{ inputs.version }}
+
+  # The real npx skills changes without us too.
+  real:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.5"
+      - run: scripts/setup/linux-packages.sh command
+      - run: make setup
+      - run: make real

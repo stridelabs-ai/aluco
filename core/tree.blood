@@ -45,17 +45,79 @@ pub fn is_marker(path: str) -> bool {
 /// One number for the whole folder that ignores markers: equal only when every file is.
 pub fn Tree.fingerprint(t: aluco.Tree) -> str { tree_hash(t, { p => !is_marker(p) }) }
 
-/// The same number `npx skills` keeps as `skillFolderHash`.
+/// The number `npx skills` keeps as `skillFolderHash` for a skill that didn't come from Git.
 pub fn Tree.npx_hash(t: aluco.Tree) -> str {
-    tree_hash(t) { p =>
-        let keep = true
-        let parts = p.split("/")
-        for i in 0..parts.len() {
-            if parts[i] == "metadata.json" { keep = false }
-            if i + 1 < parts.len() && (parts[i] == ".git" || parts[i] == "__pycache__" || parts[i] == "__pypackages__") { keep = false }
+    tree_hash(t, { p => npx_installs(p) })
+}
+
+/// The number Git gives this folder. For a skill that came from GitHub, `npx skills` keeps the
+/// number of the folder in the repo, which is this one unless the repo holds a file that npx
+/// doesn't install.
+pub fn Tree.git_hash(t: aluco.Tree) -> str {
+    let kept: Vec<u64> = []
+    for i in 0..t.files.len() { if !is_marker(t.files[i].path) { kept.push(i) } }
+    std.enc.hex_str(git_tree(t, kept, ""))
+}
+
+/// The number of the folder `prefix`, whose files are `at`.
+priv fn git_tree(t: aluco.Tree, at: [u64], prefix: str) -> Vec<u8> {
+    // One entry for each name here. Git sorts a folder as if its name ended in a slash.
+    let rows: Vec<(str, std.bytes.Bytes)> = []
+    let folders: Vec<(str, Vec<u64>)> = []
+    for i in at {
+        let rest = t.files[i].path[prefix.len()..t.files[i].path.len()].clone()
+        let slash = rest.find("/") ?? rest.len()
+        if slash == rest.len() {
+            let row = std.bytes.Bytes.new()
+            row.push_str(if t.files[i].mode & 0o111 != 0 { "100755 $rest\0" } else { "100644 $rest\0" })
+            row.push_bytes(git_object("blob", t.files[i].bytes))
+            rows.push((rest, row))
+            continue
         }
-        keep
+        let name = rest[0..slash].clone()
+        let found: Option<u64> = .None
+        for j in 0..folders.len() { if folders[j].0 == name { found = .Some(j) } }
+        match found { .Some(j) => folders[j].1.push(i), .None => folders.push((name, [i])) }
     }
+    for f in folders {
+        let row = std.bytes.Bytes.new()
+        row.push_str("40000 ${f.0}\0")
+        row.push_bytes(git_tree(t, f.1, "$prefix${f.0}/"))
+        rows.push(("${f.0}/", row))
+    }
+    rows.sort_by { a, b => a.0.cmp(b.0) }
+    let body = std.bytes.Bytes.new()
+    for r in rows { body.push_bytes(r.1.view_of()) }
+    git_object("tree", body.view_of())
+}
+
+priv fn git_object(kind: str, body: [u8]) -> Vec<u8> {
+    let h = std.crypto.Sha1.new()
+    h.update("$kind ${body.len()}\0")
+    h.update(body)
+    h.finish().to_vec()
+}
+
+/// Whether the installed files are the ones in `listing`, which is `git ls-tree -r` cut down to
+/// `<number> <path>` lines. Files that npx never installs may be missing.
+pub fn Tree.is_from(t: aluco.Tree, listing: Vec<str>) -> bool {
+    let have: Vec<str> = []
+    for f in t.files { if !is_marker(f.path) { have.push("${std.enc.hex_str(git_object("blob", f.bytes))} ${f.path}") } }
+    for line in have { if !listing.contains(line) { return false } }
+    for line in listing {
+        let path = line[(line.find(" ") ?? 0) + 1..line.len()].clone()
+        if !have.contains(line) && npx_installs(path) { return false }
+    }
+    true
+}
+
+priv fn npx_installs(path: str) -> bool {
+    let parts = path.split("/")
+    for i in 0..parts.len() {
+        if parts[i] == "metadata.json" { return false }
+        if i + 1 < parts.len() && (parts[i] == ".git" || parts[i] == "__pycache__" || parts[i] == "__pypackages__") { return false }
+    }
+    true
 }
 
 /// SHA-256 over each kept file's path, length and bytes, with Windows line endings made plain in

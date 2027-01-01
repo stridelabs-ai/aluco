@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from home import row
+import json
+import shutil
+
+from home import folder_hash, row
 
 
 def check(home):
@@ -96,3 +99,35 @@ def test_a_cli_that_isnt_here(home):
     home.releases()
     home.skill("gone", cli=("gone", "1.0.0"))
     assert "isn't on this machine" in row(check(home), "gone")["detail"]
+
+
+def test_a_file_npx_leaves_out_is_not_an_edit(home):
+    """`npx skills` records the number of the folder on GitHub, `metadata.json` and all, but
+    doesn't install that file."""
+    home.skill("gauntlet")
+    home.npx_record(left_out={"metadata.json": "{}"}, gauntlet="charliek/agent-skills")
+    home.npx(gauntlet="up_to_date")
+    assert row(home.status(), "gauntlet")["freshness"] == "unchecked"
+    assert row(check(home), "gauntlet")["freshness"] == "current"
+    (home.path / ".agents/skills/gauntlet/SKILL.md").write_text("mine now\n")
+    assert row(home.status(), "gauntlet")["freshness"] == "edited"
+
+
+def test_a_source_that_cant_be_asked_is_no_reason_to_say_edited(home):
+    home.skill("gauntlet")
+    home.npx_record(left_out={"metadata.json": "{}"}, gauntlet="charliek/agent-skills")
+    shutil.rmtree(home.bait.parent / "github")
+    home.npx(gauntlet="up_to_date")
+    assert row(check(home), "gauntlet")["freshness"] == "current"
+
+
+def test_npxs_own_number_still_counts(home):
+    """Skills from a web address, and old records, have npx's own number."""
+    home.skill("gauntlet")
+    home.npx_record(gauntlet="charliek/agent-skills")
+    lock = json.loads(home.read(".agents/.skill-lock.json"))
+    lock["skills"]["gauntlet"]["skillFolderHash"] = folder_hash(home.path / ".agents/skills/gauntlet")
+    home.file(".agents/.skill-lock.json", json.dumps(lock))
+    assert row(home.status(), "gauntlet")["freshness"] == "unchecked"
+    (home.path / ".agents/skills/gauntlet/SKILL.md").write_text("mine now\n")
+    assert row(home.status(), "gauntlet")["freshness"] == "edited"
