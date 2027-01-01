@@ -1,0 +1,33 @@
+namespace aluco
+
+test "a header gives the name, the description and the manual mark" {
+    let h = Header.parse("---\nname: release\ndescription: >\n  Cut a\n  release.\ndisable-model-invocation: true\n---\n# Body\nname: no\n")
+    assert h.name == "release"
+    assert h.description == "Cut a release."
+    assert h.manual
+}
+
+test "a description with a stray colon still reads" {
+    let h = Header.parse("---\r\nname: x\r\ndescription: Use when: the user asks: this\r\ndisable-model-invocation: true\r\n---\r\n")
+    assert h.name == "x"
+    assert h.description == "Use when: the user asks: this"
+    assert h.manual
+}
+
+test "no header is not a skill's name" {
+    assert Header.parse("# Title\n").name == ""
+    assert Header.parse("---\nname: x\n").name == ""
+}
+
+test "Codex's own file marks a skill manual" {
+    assert codex_manual(CODEX_MANUAL_FILE)
+    assert !codex_manual("policy:\n  allow_implicit_invocation: true\n")
+    assert !codex_manual("interface: {}\n")
+}
+
+test "a marker names its CLI and version" {
+    let .Some((cli, v)) = read_marker("managed by codelens skill install (0.1.2)\n") else { fail std.NotFound {} }
+    assert cli == "codelens"
+    assert v == "0.1.2"
+    assert read_marker("hello").is_none()
+}

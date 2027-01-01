@@ -1,0 +1,165 @@
+/// Where everything is: the home folder and each agent's own folder on this machine.
+///
+/// `--root DIR` (or `ALUCO_ROOT`) makes `DIR` the home folder for everything: agents' settings,
+/// skills, installers, SSH and Aluco's own files. In that mode no variable that could point back
+/// at the real home is read, and no child process inherits one, so a test or a trial can't touch
+/// your setup.
+namespace aluco
+
+/// A machine's folders, all absolute.
+pub struct Place {
+    pub home: str
+    pub sandbox: bool = false
+    pub claude: str
+    pub codex: str
+    pub gemini: str
+    pub grok: str
+    pub agents: str
+    pub craze: str
+    /// `npx skills`' own record of what it installed.
+    pub npx_lock: str
+    /// Saved copies, history and the last check.
+    pub state: str
+    pub config: str
+}
+
+priv fn under(home: str, rest: str) -> str { std.path.join(home, rest) }
+
+/// The folders below `home`, with every agent in its usual place.
+pub fn Place.at(home: str, sandbox: bool) -> aluco.Place {
+    Place {
+        home: home.clone()
+        sandbox
+        claude: under(home, ".claude")
+        codex: under(home, ".codex")
+        gemini: under(home, ".gemini")
+        grok: under(home, ".grok")
+        agents: under(home, ".agents")
+        craze: under(home, ".craze")
+        npx_lock: under(home, ".agents/.skill-lock.json")
+        state: under(home, ".local/state/aluco")
+        config: under(home, ".config/aluco")
+    }
+}
+
+pub enum PlaceError {
+    /// Neither `--root` nor `HOME` names a folder.
+    NoHome
+    /// `--root` must be an absolute path to a folder that exists.
+    BadRoot { path: str }
+}
+
+/// This run's folders. `root` is `--root`, which wins over `ALUCO_ROOT`.
+pub fn Place.find(root: Option<str>) -> aluco.Place needs { std.sys.Env, std.sys.Fs } fails { aluco.PlaceError } {
+    let asked = match root {
+        .Some(r) => Option.Some(r.clone())
+        .None => std.sys.Env.var_non_empty("ALUCO_ROOT")
+    }
+    if asked is .Some(dir) {
+        if !dir.starts_with("/") { fail PlaceError.BadRoot { path: dir.clone() } }
+        let real = real_folder(dir) catch { std.sys.IoError { .. } => { fail PlaceError.BadRoot { path: dir.clone() } } }
+        return Place.at(real, true)
+    }
+    let .Some(home) = std.sys.Env.var_non_empty("HOME") else { fail PlaceError.NoHome }
+    let p = Place.at(home, false)
+    if std.sys.Env.var_non_empty("CLAUDE_CONFIG_DIR") is .Some(d) { p.claude = d.clone() }
+    if std.sys.Env.var_non_empty("CODEX_HOME") is .Some(d) { p.codex = d.clone() }
+    if std.sys.Env.var_non_empty("GROK_HOME") is .Some(d) { p.grok = d.clone() }
+    if std.sys.Env.var_non_empty("XDG_STATE_HOME") is .Some(d) {
+        p.state = std.path.join(d, "aluco")
+        // npx skills keeps its record there too, when this is set.
+        p.npx_lock = std.path.join(d, "skills/.skill-lock.json")
+    }
+    if std.sys.Env.var_non_empty("XDG_CONFIG_HOME") is .Some(d) { p.config = std.path.join(d, "aluco") }
+    p
+}
+
+/// `path` with the home folder written as `~`.
+pub fn Place.short(p: aluco.Place, path: str) -> str {
+    if path == p.home { return "~" }
+    let lead = "${p.home}/"
+    if path.starts_with(lead) { return "~/${path[lead.len()..path.len()]}" }
+    path.clone()
+}
+
+/// `path` with a leading `~` written out.
+pub fn Place.long(p: aluco.Place, path: str) -> str {
+    if path == "~" { return p.home.clone() }
+    if path.starts_with("~/") { return std.path.join(p.home, path[2..path.len()].clone()) }
+    path.clone()
+}
+
+/// Folders that hold tools a short, non-login `PATH` can miss, in the order they're searched.
+pub fn Place.tool_dirs(p: aluco.Place) -> Vec<str> {
+    [
+        under(p.home, ".local/bin"),
+        under(p.home, ".local/share/mise/shims"),
+        under(p.home, ".bun/bin"),
+        under(p.home, ".cargo/bin"),
+        under(p.home, "go/bin"),
+        "/home/linuxbrew/.linuxbrew/bin",
+        "/usr/local/bin",
+        "/usr/bin",
+        "/bin",
+    ]
+}
+
+/// The search path for child processes: this process's own, then any tool folder it lacks. In a
+/// sandbox the throwaway home's `.local/bin` comes first, so a test can stand in for a tool.
+pub fn Place.search_path(p: aluco.Place) -> str needs { std.sys.Env } {
+    let out: Vec<str> = []
+    if p.sandbox { out.push(under(p.home, ".local/bin")) }
+    for d in (std.sys.Env.var("PATH") ?? "").split(":") {
+        if d.len() > 0 && !out.contains(d) { out.push(d.clone()) }
+    }
+    for d in p.tool_dirs() {
+        if !out.contains(d) { out.push(d.clone()) }
+    }
+    std.text.join(out, ":")
+}
+
+/// Variables that move an agent, an installer or a shell tool away from the home folder.
+priv const HOME_MOVERS: [str; 16] = [
+    "HOME", "PATH", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "GEMINI_HOME",
+    "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "ALUCO_ROOT",
+    "NPM_CONFIG_USERCONFIG", "npm_config_userconfig", "NPM_CONFIG_PREFIX", "SSH_AUTH_SOCK", "GIT_CONFIG_GLOBAL",
+]
+
+priv fn is_home_mover(name: str) -> bool {
+    for m in HOME_MOVERS { if m == name { return true } }
+    false
+}
+
+/// The whole environment for a child process whose home folder is `home`. It keeps what the
+/// child needs to reach the network, such as proxies and certificates. A moved home gets no
+/// `XDG_*` variables, so each tool falls back to its usual folders below it.
+pub fn Place.child_env(p: aluco.Place, home: str) -> Vec<str> needs { std.sys.Env } {
+    let moved = p.sandbox || home != p.home
+    let out: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() {
+        if k == "HOME" || k == "PATH" || k == "ALUCO_ROOT" { continue }
+        if moved && is_home_mover(k) { continue }
+        out.push("$k=$v")
+    }
+    out.push("HOME=$home")
+    out.push("PATH=${p.search_path()}")
+    out
+}
+
+/// The full path of a tool on this machine's search path.
+pub fn Place.which(p: aluco.Place, tool: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    for d in p.search_path().split(":") {
+        let at = std.path.join(d, tool)
+        if is_program(at) { return .Some(at) }
+    }
+    .None
+}
+
+/// Whether `path` is a file someone may run. Follows links, as a shell does.
+priv fn is_program(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let real = std.sys.Fs.resolve(path)?
+        let st = std.sys.Fs.stat(real)?
+        st.kind is .File && (st.mode == 0 || st.mode & 0o111 != 0)
+    } catch { std.sys.IoError { .. } => false }
+}

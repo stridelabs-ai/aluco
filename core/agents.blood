@@ -1,0 +1,287 @@
+/// The five agents: the folders each one reads skills from, and its own switch for one skill.
+/// This is the one place that says so. Everything else asks here.
+namespace aluco
+
+@derive(Copy, Eq, Show)
+pub enum Agent { Claude, Codex, Agy, Grok, Craze }
+
+pub const AGENTS: [aluco.Agent; 5] = [.Claude, .Codex, .Agy, .Grok, .Craze]
+
+/// The name used in JSON and on the command line.
+pub fn Agent.id(a: aluco.Agent) -> str {
+    match a { .Claude => "claude", .Codex => "codex", .Agy => "agy", .Grok => "grok", .Craze => "craze" }
+}
+
+pub fn Agent.label(a: aluco.Agent) -> str {
+    match a { .Claude => "Claude", .Codex => "Codex", .Agy => "agy", .Grok => "Grok", .Craze => "craze" }
+}
+
+pub fn Agent.named(id: str) -> Option<aluco.Agent> {
+    for a in AGENTS { if a.id() == id { return .Some(a) } }
+    .None
+}
+
+/// A folder of skills that an agent reads. Earlier roots win when two hold the same name.
+pub struct Root {
+    pub dir: str
+    /// How many folders down a skill may sit: 1 is `<root>/<skill>/SKILL.md`.
+    pub depth: u64 = 1
+    /// The agent's own off switch doesn't reach this folder.
+    pub beyond_switch: bool = false
+}
+
+/// craze's own skill report and folders arrive with the release after this one. Until then it
+/// reads Claude's folder as well as the shared one.
+pub const CRAZE_OWN_FOLDERS_AFTER: str = "0.7.0"
+
+/// What changes the folders an agent reads.
+pub struct AgentFacts {
+    pub craze_version: str = ""
+    pub grok_config: str = ""
+}
+
+/// The folders `a` reads for every project of this user, first one first.
+pub fn Agent.roots(a: aluco.Agent, p: aluco.Place, facts: aluco.AgentFacts) -> Vec<aluco.Root> {
+    let shared = std.path.join(p.agents, "skills")
+    let claude = std.path.join(p.claude, "skills")
+    match a {
+        .Claude => [Root { dir: claude }]
+        .Codex => [
+            Root { dir: std.path.join(p.codex, "skills"), depth: 6 },
+            Root { dir: shared, depth: 6 },
+        ]
+        .Agy => [
+            Root { dir: std.path.join(p.gemini, "antigravity-cli/skills"), beyond_switch: true },
+            Root { dir: std.path.join(p.gemini, "skills"), beyond_switch: true },
+            Root { dir: std.path.join(p.gemini, "config/skills") },
+            Root { dir: shared },
+        ]
+        .Grok => {
+            let roots: Vec<aluco.Root> = [Root { dir: std.path.join(p.grok, "skills") }, Root { dir: shared }]
+            if grok_reads(facts.grok_config, "claude") { roots.push(Root { dir: claude }) }
+            if grok_reads(facts.grok_config, "cursor") { roots.push(Root { dir: std.path.join(p.home, ".cursor/skills") }) }
+            roots
+        }
+        .Craze => if facts.craze_version == "" || newer(facts.craze_version, CRAZE_OWN_FOLDERS_AFTER) {
+            [Root { dir: shared }, Root { dir: std.path.join(p.craze, "skills") }]
+        } else {
+            [Root { dir: claude }, Root { dir: shared }]
+        }
+    }
+}
+
+/// Grok reads another agent's skills unless `[compat.<vendor>] skills = false`.
+priv fn grok_reads(config: str, vendor: str) -> bool {
+    let doc = toml.parse(config) catch { toml.Error { .. } => { return true } }
+    let found = toml.Value.query(move doc, "compat.$vendor.skills") catch { toml.Error { .. } => { return true } }
+    !(found is .Some(v) && v is .Bool(false))
+}
+
+/// Whether the agent leaves a skill alone when SKILL.md says `disable-model-invocation: true`.
+/// Codex looks for `agents/openai.yaml` beside it instead.
+pub fn Agent.reads_manual_mark(a: aluco.Agent) -> bool { !(a is .Codex) }
+
+/// The settings file that holds the agent's switches, or nothing when it has none.
+pub fn Agent.settings(a: aluco.Agent, p: aluco.Place) -> Option<str> {
+    match a {
+        .Claude => .Some(std.path.join(p.claude, "settings.json"))
+        .Codex => .Some(std.path.join(p.codex, "config.toml"))
+        .Agy => .Some(std.path.join(p.gemini, "config/skills.json"))
+        .Grok => .Some(std.path.join(p.grok, "config.toml"))
+        .Craze => .None
+    }
+}
+
+/// The command each agent is run with.
+pub fn Agent.program(a: aluco.Agent) -> str { a.id() }
+
+pub struct SettingsError { pub message: str }
+
+priv fn json_trouble(move e: JsonEditError) -> SettingsError { SettingsError { message: "$e" } }
+
+/// A skill's entry in an agent's own settings.
+@derive(Copy, Eq, Show)
+pub enum Setting { On, Manual, Off }
+
+/// The skills that `text`, the agent's settings file, switches away from plain on.
+pub fn Agent.switches(a: aluco.Agent, text: str) -> Vec<(str, aluco.Setting)> fails { aluco.SettingsError } {
+    let out: Vec<(str, aluco.Setting)> = []
+    match a {
+        .Claude => {
+            let entries = json_strings_in(text, "skillOverrides") catch { e => fail json_trouble(move e) }
+            for (name, value) in entries {
+                if value == "off" { out.push((name.clone(), .Off)) }
+                else if value == "user-invocable-only" { out.push((name.clone(), .Manual)) }
+            }
+        }
+        .Agy => {
+            let names = json_list(text, "exclude") catch { e => fail json_trouble(move e) }
+            for n in names { out.push((n.clone(), .Off)) }
+        }
+        .Codex => {
+            for r in codex_rules(text)? {
+                if r.name == "" { continue }
+                let was: Option<u64> = .None
+                for i in 0..out.len() { if out[i].0 == r.name { was = .Some(i) } }
+                if was is .Some(i) { let _ = out.swap_remove(i) ?? ("", Setting.On) }
+                if !r.enabled { out.push((r.name.clone(), .Off)) }
+            }
+        }
+        .Grok => {
+            let doc = toml.parse(text) catch { e => fail SettingsError { message: toml_trouble(e) } }
+            let list = toml.Value.query(move doc, "skills.disabled") catch { e => fail SettingsError { message: toml_trouble(e) } }
+            if list is .Some(v) && v is .Array(items) {
+                for it in items { if it is .Str(s) { out.push((s.clone(), .Off)) } }
+            }
+        }
+        .Craze => {}
+    }
+    out
+}
+
+priv fn toml_trouble(e: toml.Error) -> str { "it isn't valid TOML (line ${e.line}: ${e.msg})" }
+
+/// One `[[skills.config]]` table in Codex's settings.
+pub struct CodexRule {
+    pub index: u64
+    pub name: str
+    pub path: str
+    pub enabled: bool
+}
+
+/// Codex's rules in order; the last one that matches a skill decides.
+pub fn codex_rules(text: str) -> Vec<aluco.CodexRule> fails { aluco.SettingsError } {
+    let doc = toml.parse(text) catch { e => fail SettingsError { message: toml_trouble(e) } }
+    let list = toml.Value.query(move doc, "skills.config") catch { e => fail SettingsError { message: toml_trouble(e) } }
+    let out: Vec<aluco.CodexRule> = []
+    if list is .Some(v) && v is .Array(items) {
+        for i in 0..items.len() {
+            out.push(CodexRule {
+                index: i
+                name: items[i].get_str("name") ?? ""
+                path: items[i].get_str("path") ?? ""
+                enabled: items[i].get_bool("enabled") ?? true
+            })
+        }
+    }
+    out
+}
+
+/// A skill to switch: agents match on different things.
+pub struct Target {
+    pub name: str
+    /// Its folder's name, which agy goes by.
+    pub folder: str
+    /// The real path of its SKILL.md, which a Codex rule may name instead.
+    pub file: str
+}
+
+/// `text` with one skill switched `on` or off, and everything else as it was.
+pub fn Agent.switched(a: aluco.Agent, text: str, t: aluco.Target, on: bool) -> str fails { aluco.SettingsError } {
+    match a {
+        .Claude => {
+            try {
+                if on { json_remove_in(text, "skillOverrides", t.name)? } else { json_set_in(text, "skillOverrides", t.name, "off")? }
+            } catch { e => fail json_trouble(move e) }
+        }
+        .Agy => {
+            try {
+                if on { json_list_remove(text, "exclude", t.folder)? } else { json_list_add(text, "exclude", t.folder)? }
+            } catch { e => fail json_trouble(move e) }
+        }
+        .Codex => codex_switched(text, t, on)?
+        .Grok => grok_switched(text, t.name, on)?
+        .Craze => fail SettingsError { message: "craze has no switch for one skill yet" }
+    }
+}
+
+priv fn codex_switched(text: str, t: aluco.Target, on: bool) -> str fails { aluco.SettingsError } {
+    let rules = codex_rules(text)?
+    if !on {
+        // A rule that's already there flips in place; otherwise a new one goes at the end.
+        let i = rules.len()
+        while i > 0 {
+            i -= 1
+            if rules[i].name == t.name {
+                return toml_edited(toml_set(text, "skills.config[${rules[i].index}].enabled", "false")?)?
+            }
+        }
+        let gap = if text.len() == 0 || text.ends_with("\n\n") { "" } else if text.ends_with("\n") { "\n" } else { "\n\n" }
+        return toml_edited("$text$gap[[skills.config]]\nname = ${toml.format_toml_string(t.name)}\nenabled = false\n")?
+    }
+    let out = text.clone()
+    let i = rules.len()
+    while i > 0 {
+        i -= 1
+        let hit = rules[i].name == t.name || (rules[i].path != "" && rules[i].path == t.file)
+        if hit && !rules[i].enabled {
+            out = toml.delete_path(out, "skills.config[${rules[i].index}]") catch { e => fail SettingsError { message: "$e" } }
+            // Taking out the last table takes the file's last line ending with it.
+            if text.ends_with("\n") && !out.ends_with("\n") { out.push("\n") }
+        }
+    }
+    toml_edited(out)?
+}
+
+priv fn toml_set(text: str, path: str, raw: str) -> str fails { aluco.SettingsError } {
+    toml.set_value(text, path, raw) catch { e => fail SettingsError { message: "$e" } }
+}
+
+/// `text`, once it's known to be a whole, valid file.
+priv fn toml_edited(text: str) -> str fails { aluco.SettingsError } {
+    toml.check(text) catch { e => fail SettingsError { message: toml_trouble(e) } }
+    text.clone()
+}
+
+priv const MARK: str = "\"aluco-places-a-name-here\""
+
+priv fn grok_switched(text: str, name: str, on: bool) -> str fails { aluco.SettingsError } {
+    let doc = toml.parse(text) catch { e => fail SettingsError { message: toml_trouble(e) } }
+    let list = toml.Value.query(move doc, "skills.disabled") catch { e => fail SettingsError { message: toml_trouble(e) } }
+    let quoted = toml.format_toml_string(name)
+    let .Some(v) = list else { return if on { text.clone() } else { toml_set(text, "skills.disabled", "[$quoted]")? } }
+    let .Array(items) = v else { fail SettingsError { message: "skills.disabled isn't a list" } }
+    let at: Option<u64> = .None
+    for i in 0..items.len() { if items[i] is .Str(s) && s == name { at = .Some(i) } }
+    if on {
+        let .Some(i) = at else { return text.clone() }
+        let out = toml.delete_path(text, "skills.disabled[$i]") catch { e => fail SettingsError { message: "$e" } }
+        return toml_edited(out)?
+    }
+    if at is .Some(_) { return text.clone() }
+    if items.len() == 0 { return toml_set(text, "skills.disabled", "[$quoted]")? }
+    // The editor can replace an item but not add one, so mark the last item's place, then write
+    // it back with the new one after it. That keeps the comments of a list on several lines.
+    let marked = toml_set(text, "skills.disabled[-1]", MARK)?
+    let here = marked.find(MARK) ?? { fail SettingsError { message: "skills.disabled couldn't be read" } }
+    let tail = marked.len() - here - MARK.len()
+    let was = text[here..text.len() - tail].clone()
+    let line = here
+    while line > 0 && marked.byte(line - 1) != '\n' { line -= 1 }
+    let lead = marked[line..here].clone()
+    let sep = if lead.trim().len() == 0 && line > 0 { ",\n$lead" } else { ", " }
+    toml_edited("${text[0..here]}$was$sep$quoted${text[text.len() - tail..text.len()]}")?
+}
+
+/// Whether version `a` is later than `b`. Parts that aren't numbers count as 0, and a
+/// pre-release comes before its release.
+pub fn newer(a: str, b: str) -> bool {
+    let (an, ap) = version_parts(a)
+    let (bn, bp) = version_parts(b)
+    for i in 0..4u64 {
+        let x = an.get_cloned(i) ?? 0
+        let y = bn.get_cloned(i) ?? 0
+        if x != y { return x > y }
+    }
+    !ap && bp
+}
+
+priv fn version_parts(v: str) -> (Vec<u64>, bool) {
+    let s = if v.starts_with("v") { v[1..v.len()].clone() } else { v.clone() }
+    let dash = s.find("-") ?? s.len()
+    let pre = dash < s.len()
+    let core = s[0..dash].clone()
+    let out: Vec<u64> = []
+    for part in core.split(".") { out.push(std.num.parse_u64(part) ?? 0) }
+    (out, pre)
+}

@@ -1,0 +1,242 @@
+/// Reading one machine: every folder each agent reads, what's in them, and each agent's own
+/// settings. Nothing here writes, and nothing here uses the network.
+namespace aluco
+
+/// One folder with a SKILL.md in it, at its real place. Several agents, or several links, can
+/// lead to the same one.
+pub struct Copy1 {
+    /// Its real path, with every link followed.
+    pub dir: str
+    pub header: aluco.Header
+    /// `agents/openai.yaml` tells Codex not to start it by itself.
+    pub codex_manual: bool = false
+    /// The CLI named in its marker, and the version that wrote it.
+    pub marker: Option<(str, str)> = .None
+    /// The plugin it comes with, as Claude names it.
+    pub plugin: str = ""
+}
+
+/// One skill as one agent finds it.
+pub struct Seen {
+    /// Its folder's name in the agent's folder.
+    pub name: str
+    /// Which of `Scan.copies`.
+    pub copy: u64
+    /// The path the agent reads, which may be a link.
+    pub entry: str
+    /// The folder of skills it was found in.
+    pub root: str
+    pub linked: bool = false
+    pub beyond_switch: bool = false
+}
+
+pub struct AgentRead {
+    pub agent: aluco.Agent
+    pub program: Option<str> = .None
+    pub version: str = ""
+    /// In the order the agent reads them, duplicates included.
+    pub seen: Vec<aluco.Seen> = []
+    pub settings: str = ""
+    pub switches: Vec<(str, aluco.Setting)> = []
+    pub rules: Vec<aluco.CodexRule> = []
+    pub trouble: str = ""
+}
+
+/// A link in an agent's folder that leads nowhere.
+pub struct Broken {
+    pub name: str
+    pub entry: str
+    pub target: str
+}
+
+/// What `npx skills` wrote down about one skill.
+pub struct NpxEntry {
+    pub name: str
+    pub source: str
+    pub kind: str
+    pub hash: str
+    pub installed_at: str
+    pub updated_at: str
+}
+
+pub struct Scan {
+    pub copies: Vec<aluco.Copy1> = []
+    pub agents: Vec<aluco.AgentRead> = []
+    pub broken: Vec<aluco.Broken> = []
+    pub npx: Vec<aluco.NpxEntry> = []
+    /// Why npx's record couldn't be read.
+    pub npx_trouble: str = ""
+}
+
+/// Everything on disk about skills and agents.
+pub fn Scan.read(p: aluco.Place) -> aluco.Scan needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let s = Scan {}
+    let facts = AgentFacts {
+        grok_config: read_if_can(std.path.join(p.grok, "config.toml"))
+    }
+    let craze = p.which("craze")
+    if craze is .Some(at) { facts.craze_version = p.version_of(at) }
+    for a in AGENTS {
+        let r = AgentRead { agent: a, program: if a is .Craze { craze.clone() } else { p.which(a.program()) } }
+        if a is .Craze { r.version = facts.craze_version.clone() }
+        for root in a.roots(p, facts) { s.read_root(a, mut r, root) }
+        if a.settings(p) is .Some(file) { read_settings(mut r, file) }
+        s.agents.push(r)
+    }
+    s.read_plugins(p)
+    s.npx = read_npx_lock(p.npx_lock) catch { e => { s.npx_trouble = e.message.clone(); [] } }
+    s
+}
+
+priv fn read_settings(mut r: aluco.AgentRead, file: str) needs { std.sys.Fs } {
+    try {
+        r.settings = read_or_empty(file)?
+        if r.settings == "" { return }
+        r.switches = r.agent.switches(r.settings)?
+        if r.agent is .Codex { r.rules = codex_rules(r.settings)? }
+    } catch {
+        std.sys.IoError { kind, .. } => r.trouble = "it couldn't be read: ${kind.message()}"
+        SettingsError { message } => r.trouble = message.clone()
+    }
+}
+
+priv fn Scan.read_root(mut s: aluco.Scan, a: aluco.Agent, mut r: aluco.AgentRead, root: aluco.Root) needs { std.sys.Fs } {
+    s.read_folder(a, mut r, root, root.dir, 1)
+}
+
+priv fn Scan.read_folder(mut s: aluco.Scan, a: aluco.Agent, mut r: aluco.AgentRead, root: aluco.Root, dir: str, depth: u64) needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => { return } }
+    entries.sort_by { x, y => x.name.cmp(y.name) }
+    for e in entries {
+        if e.name.starts_with(".") || e.kind is .File { continue }
+        let at = std.path.join(dir, e.name)
+        let linked = e.kind is .Symlink
+        let real = real_folder(at) catch { std.sys.IoError { .. } => {
+            if linked { s.add_broken(e.name, at) }
+            continue
+        } }
+        let here = s.copy_at(real) catch { std.sys.IoError { .. } => { continue } }
+        if here is .Some(copy) {
+            // Codex follows links and reads each real folder once.
+            let again = false
+            for had in r.seen { if had.copy == copy && a is .Codex { again = true } }
+            if !again { r.seen.push(Seen { name: e.name.clone(), copy, entry: at, root: root.dir.clone(), linked, beyond_switch: root.beyond_switch }) }
+        } else if depth < root.depth {
+            s.read_folder(a, mut r, root, at, depth + 1)
+        }
+    }
+}
+
+/// `path` with every link followed, once it's known to lead somewhere.
+pub fn real_folder(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let real = std.sys.Fs.resolve(path)?
+    let _ = std.sys.Fs.stat(real)?
+    real
+}
+
+priv fn Scan.add_broken(mut s: aluco.Scan, name: str, at: str) needs { std.sys.Fs } {
+    for b in s.broken { if b.entry == at { return } }
+    s.broken.push(Broken { name: name.clone(), entry: at.clone(), target: std.sys.Fs.read_link(at) ?? "somewhere" })
+}
+
+/// Which copy is at the real folder `dir`, reading it the first time. Nothing when it holds no
+/// SKILL.md.
+priv fn Scan.copy_at(mut s: aluco.Scan, dir: str) -> Option<u64> needs { std.sys.Fs } fails { std.sys.IoError } {
+    for i in 0..s.copies.len() { if s.copies[i].dir == dir { return .Some(i) } }
+    let file = std.path.join(dir, "SKILL.md")
+    let bytes = std.sys.Fs.read_regular_bounded(std.sys.Fs.resolve(file) catch { std.sys.IoError { .. } => { return .None } }, SKILL_BYTES)?
+    let c = Copy1 { dir: dir.clone(), header: Header.parse(std.text.from_utf8_lossy(bytes.view_of())) }
+    let yaml_text = read_if_can(std.path.join(dir, "agents/openai.yaml"))
+    c.codex_manual = codex_manual(yaml_text)
+    for e in std.sys.Fs.list(dir)? {
+        if e.name.starts_with(".") && e.name.ends_with("-managed") && e.kind is .File {
+            c.marker = read_marker(read_if_can(std.path.join(dir, e.name)))
+        }
+    }
+    s.copies.push(c)
+    .Some(s.copies.len() - 1)
+}
+
+/// Skills that come with Claude's switched-on plugins. craze reads those too.
+priv fn Scan.read_plugins(mut s: aluco.Scan, p: aluco.Place) needs { std.sys.Fs } {
+    let on = json_true_in(s.agents[0].settings, "enabledPlugins") catch { JsonEditError.Malformed { .. } | JsonEditError.WrongKind { .. } => return }
+    if on.len() == 0 { return }
+    let text = read_if_can(std.path.join(p.claude, "plugins/installed_plugins.json"))
+    for (id, dir) in plugin_dirs(text) catch { std.json.Bad { .. } => [] } {
+        if !on.contains(id) { continue }
+        let root = std.path.join(dir, "skills")
+        let plugin = id.split("@").get_cloned(0) ?? id.clone()
+        for a in 0..s.agents.len() {
+            if !(s.agents[a].agent is .Claude) && !(s.agents[a].agent is .Craze) { continue }
+            let found = AgentRead { agent: s.agents[a].agent }
+            s.read_root(s.agents[a].agent, mut found, Root { dir: root.clone(), beyond_switch: true })
+            for f in found.seen {
+                s.copies[f.copy].plugin = plugin.clone()
+                s.agents[a].seen.push(f.clone())
+            }
+        }
+    }
+}
+
+/// Each installed plugin's id (`name@marketplace`) and folder.
+pub fn plugin_dirs(text: str) -> Vec<(str, str)> fails { std.json.Bad } {
+    let out: Vec<(str, str)> = []
+    if text == "" { return out }
+    let .Some(all) = std.json.Cursor.new(text).opt_field("plugins")? else { return out }
+    let it = all
+    while it.next_field()? is .Some(f) {
+        let inner = f.value
+        while inner.next_elem()? is .Some(one) {
+            if one.opt_str("installPath")? is .Some(dir) { out.push((f.key_str()?, dir)); break }
+        }
+    }
+    out
+}
+
+pub struct LockError { pub message: str }
+
+/// What `npx skills` recorded, or nothing when it has no record here.
+pub fn read_npx_lock(path: str) -> Vec<aluco.NpxEntry> needs { std.sys.Fs } fails { aluco.LockError } {
+    let text = read_or_empty(path) catch { e => fail LockError { message: "$e" } }
+    if text == "" { return [] }
+    npx_entries(text) catch { e => fail LockError { message: "it isn't valid JSON: $e" } }
+}
+
+pub fn npx_entries(text: str) -> Vec<aluco.NpxEntry> fails { std.json.Bad } {
+    let out: Vec<aluco.NpxEntry> = []
+    let .Some(all) = std.json.Cursor.new(text).opt_field("skills")? else { return out }
+    let it = all
+    while it.next_field()? is .Some(f) {
+        out.push(NpxEntry {
+            name: f.key_str()?
+            source: f.value.opt_str("source")? ?? ""
+            kind: f.value.opt_str("sourceType")? ?? ""
+            hash: f.value.opt_str("skillFolderHash")? ?? ""
+            installed_at: f.value.opt_str("installedAt")? ?? ""
+            updated_at: f.value.opt_str("updatedAt")? ?? ""
+        })
+    }
+    out
+}
+
+/// An agent's own setting for one skill as it was found.
+pub fn AgentRead.setting(r: aluco.AgentRead, seen: aluco.Seen, c: aluco.Copy1) -> aluco.Setting {
+    if r.agent is .Codex {
+        let out = Setting.On
+        let file = std.path.join(c.dir, "SKILL.md")
+        for rule in r.rules {
+            let hit = (rule.name != "" && rule.name == c.called(seen)) || (rule.path != "" && (rule.path == file || rule.path == c.dir || rule.path == seen.entry || rule.path == std.path.join(seen.entry, "SKILL.md")))
+            if hit { out = if rule.enabled { .On } else { .Off } }
+        }
+        return out
+    }
+    for (n, s) in r.switches {
+        if n == seen.name || (!(r.agent is .Agy) && n == c.called(seen)) { return s }
+    }
+    .On
+}
+
+/// The name an agent uses for it: SKILL.md's own, or else its folder's.
+pub fn Copy1.called(c: aluco.Copy1, seen: aluco.Seen) -> str {
+    if c.header.name != "" { c.header.name.clone() } else { seen.name.clone() }
+}

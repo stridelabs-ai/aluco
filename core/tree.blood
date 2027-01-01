@@ -1,0 +1,151 @@
+/// A skill's folder as a list of files: for fingerprints, comparisons and saved copies.
+namespace aluco
+
+pub struct TreeFile {
+    /// Its path inside the folder, with `/` between parts.
+    pub path: str
+    pub bytes: Vec<u8>
+    pub mode: u16 = 0
+}
+
+pub struct Tree { pub files: Vec<aluco.TreeFile> = [] }
+
+/// The deepest folder and the most files read from one skill, so a link loop or a huge folder
+/// can't hang a read.
+priv const TREE_DEPTH: u64 = 12
+priv const TREE_FILES: u64 = 4_000
+
+/// Every regular file under `dir`, sorted by path. Links inside a skill are left out.
+pub fn Tree.read(dir: str) -> aluco.Tree needs { std.sys.Fs } fails { std.sys.IoError } {
+    let t = Tree {}
+    tree_walk(mut t, dir, "", 0)?
+    t.files.sort_by { a, b => a.path.cmp(b.path) }
+    t
+}
+
+priv fn tree_walk(mut t: aluco.Tree, dir: str, prefix: str, depth: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if depth > TREE_DEPTH { return }
+    for e in std.sys.Fs.list(dir)? {
+        if t.files.len() >= TREE_FILES { return }
+        let at = std.path.join(dir, e.name)
+        let rel = "$prefix${e.name}"
+        if e.kind is .Dir { tree_walk(mut t, at, "$rel/", depth + 1)? }
+        else if e.kind is .File {
+            let st = std.sys.Fs.lstat(at)?
+            t.files.push(TreeFile { path: rel, bytes: std.sys.Fs.read(at)?, mode: st.mode })
+        }
+    }
+}
+
+/// A file that a CLI's installer, or a desktop, leaves beside a skill, and isn't part of it.
+pub fn is_marker(path: str) -> bool {
+    path == ".DS_Store" || (path.starts_with(".") && path.ends_with("-managed") && !path.contains("/"))
+}
+
+/// One number for the whole folder that ignores markers: equal only when every file is.
+pub fn Tree.fingerprint(t: aluco.Tree) -> str { tree_hash(t, { p => !is_marker(p) }) }
+
+/// The same number `npx skills` keeps as `skillFolderHash`.
+pub fn Tree.npx_hash(t: aluco.Tree) -> str {
+    tree_hash(t) { p =>
+        let keep = true
+        let parts = p.split("/")
+        for i in 0..parts.len() {
+            if parts[i] == "metadata.json" { keep = false }
+            if i + 1 < parts.len() && (parts[i] == ".git" || parts[i] == "__pycache__" || parts[i] == "__pypackages__") { keep = false }
+        }
+        keep
+    }
+}
+
+/// SHA-256 over each kept file's path, length and bytes, with Windows line endings made plain in
+/// text files. `npx skills` 1.13 works its number out in exactly this way.
+priv fn tree_hash(t: aluco.Tree, keep: str -> bool) -> str {
+    let h = std.crypto.Sha256.new()
+    for f in t.files {
+        if !keep(f.path) { continue }
+        let body = plain_lines(f.bytes)
+        h.update(f.path)
+        h.update("\0")
+        h.update("${body.len()}")
+        h.update("\0")
+        h.update(body)
+    }
+    std.enc.hex_str(h.finish())
+}
+
+priv fn plain_lines(b: [u8]) -> Vec<u8> {
+    let has_nul = false
+    let has_cr = false
+    for i in 0..b.len() {
+        if b[i] == 0 { has_nul = true }
+        if b[i] == '\n' && i > 0 && b[i - 1] == '\r' { has_cr = true }
+    }
+    if has_nul || !has_cr { return b.to_vec() }
+    let out: Vec<u8> = Vec.with_capacity(b.len())
+    for i in 0..b.len() {
+        if b[i] == '\r' && i + 1 < b.len() && b[i + 1] == '\n' { continue }
+        out.push(b[i])
+    }
+    out
+}
+
+priv fn Tree.find(t: aluco.Tree, path: str) -> Option<u64> {
+    for i in 0..t.files.len() { if t.files[i].path == path { return .Some(i) } }
+    .None
+}
+
+/// How one file differs between two copies of a skill.
+@derive(std.Json)
+pub struct FileChange {
+    pub path: str = ""
+    pub added: u64 = 0
+    pub removed: u64 = 0
+    /// `+`, `-` or a space, then the line. Runs of unchanged lines are cut short with an `@@` line.
+    pub lines: Vec<str> = []
+    /// Not text, so there are no lines to show.
+    pub binary: bool = false
+}
+
+/// What changes from `old` to `new`, file by file. Markers are left out.
+pub fn Tree.changes(old: aluco.Tree, new: aluco.Tree) -> Vec<aluco.FileChange> {
+    let out: Vec<aluco.FileChange> = []
+    for f in old.files {
+        if is_marker(f.path) { continue }
+        match new.find(f.path) {
+            .Some(i) => if !std.bytes.eq(f.bytes.view_of(), new.files[i].bytes.view_of()) { out.push(file_change(f.path, f.bytes, new.files[i].bytes)) }
+            .None => out.push(file_change(f.path, f.bytes, ""))
+        }
+    }
+    for f in new.files {
+        if !is_marker(f.path) && old.find(f.path).is_none() { out.push(file_change(f.path, "", f.bytes)) }
+    }
+    out.sort_by { a, b => a.path.cmp(b.path) }
+    out
+}
+
+priv fn is_text(b: [u8]) -> bool {
+    for c in b { if c == 0 { return false } }
+    std.bytes.is_valid_utf8(b)
+}
+
+/// The lines that change between two versions of one file, with up to three around each.
+pub fn file_change(path: str, a: [u8], b: [u8]) -> aluco.FileChange {
+    let out = FileChange { path: path.clone() }
+    if !is_text(a) || !is_text(b) { out.binary = true; return out }
+    let al = lines_of(a)
+    let bl = lines_of(b)
+    for h in diff.group_hunks(diff.diff_lines(a, b), 3) {
+        out.lines.push("@@ line ${h.b_start}")
+        for e in h.edits {
+            match e.op {
+                .Equal => for i in e.b_start..e.b_start + e.b_len { if i < bl.len() { out.lines.push(" ${bl[i]}") } }
+                .Delete => for i in e.a_start..e.a_start + e.a_len { if i < al.len() { out.removed += 1; out.lines.push("-${al[i]}") } }
+                .Insert => for i in e.b_start..e.b_start + e.b_len { if i < bl.len() { out.added += 1; out.lines.push("+${bl[i]}") } }
+            }
+        }
+    }
+    out
+}
+
+priv fn lines_of(b: [u8]) -> Vec<str> { (std.bytes.to_str(b) ?? "").split("\n") }

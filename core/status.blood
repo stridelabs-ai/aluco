@@ -1,0 +1,274 @@
+/// Turning what was read into what the command prints and the window shows.
+namespace aluco
+
+/// A skill's folder names, one row each, in order.
+priv fn Scan.names(s: aluco.Scan) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in s.agents { for x in r.seen { if !out.contains(x.name) { out.push(x.name.clone()) } } }
+    out.sort()
+    out
+}
+
+/// The copy a skill's own row is about: the one in the shared folder, or else the first one an
+/// agent finds. A plugin's copy comes last.
+pub fn Scan.main_copy(s: aluco.Scan, p: aluco.Place, name: str) -> Option<u64> {
+    let shared = std.path.join(p.agents, "skills")
+    let best: Option<u64> = .None
+    for r in s.agents {
+        for x in r.seen {
+            if x.name != name { continue }
+            if x.root == shared { return .Some(x.copy) }
+            let plain = s.copies[x.copy].plugin == ""
+            match best {
+                .None => best = .Some(x.copy)
+                .Some(b) => if plain && s.copies[b].plugin != "" { best = .Some(x.copy) }
+            }
+        }
+    }
+    best
+}
+
+/// Everything `aluco status` reports.
+pub fn build_status(p: aluco.Place, cfg: aluco.Config, s: aluco.Scan, checked: aluco.Checked, now: i64) -> aluco.Status needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let out = Status { read_at: now, checked_at: checked.at, machine: read_machine(p) }
+    out.installers = installers(p, cfg, s, checked)
+    for name in s.names() {
+        let .Some(copy) = s.main_copy(p, name) else { continue }
+        out.skills.push(skill_row(p, cfg, s, checked, out.installers, name, copy))
+    }
+    for r in s.agents {
+        let finds: u64 = 0
+        for k in out.skills { for c in k.cells { if c.agent == r.agent.id() && (c.start is .Auto || c.start is .Manual) { finds += 1 } } }
+        out.agents.push(AgentInfo {
+            id: r.agent.id()
+            label: r.agent.label()
+            installed: r.program.is_some()
+            version: r.version.clone()
+            finds
+            settings: match r.agent.settings(p) { .Some(f) => p.short(f), .None => "" }
+            switchable: r.agent.settings(p).is_some() && r.trouble == ""
+            trouble: r.trouble.clone()
+        })
+    }
+    out.problems = find_problems(p, cfg, s, out)
+    out
+}
+
+priv fn read_machine(p: aluco.Place) -> aluco.Machine needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let m = Machine { home: p.home.clone(), sandbox: p.sandbox }
+    let release = read_if_can("/etc/os-release")
+    for line in release.lines() {
+        if line.starts_with("PRETTY_NAME=") { m.os = unquoted(line[12..line.len()].trim()) }
+    }
+    let r = p.run(p.home, "uname", ["-nm"], 5)
+    let words = r.out.trim().split(" ")
+    m.host = words.get_cloned(0) ?? ""
+    m.arch = words.get_cloned(1) ?? ""
+    m
+}
+
+priv fn skill_row(p: aluco.Place, cfg: aluco.Config, s: aluco.Scan, checked: aluco.Checked, ins: aluco.Installers, name: str, at: u64) -> aluco.Skill needs { std.sys.Fs } {
+    let c = s.copies[at]
+    let k = Skill { name: name.clone(), description: c.header.description.clone(), dir: p.short(c.dir) }
+    for r in s.agents { k.cells.push(cell(p, s, r, name)) }
+    let tree = Tree.read(c.dir) catch { std.sys.IoError { .. } => Tree {} }
+    if c.plugin != "" {
+        k.installer = .Plugin
+        k.source = c.plugin.clone()
+        k.freshness = .Elsewhere
+        k.detail = "Comes with the ${c.plugin} plugin, which Claude keeps up to date"
+    } else if c.dir.contains("/omarchy/") {
+        k.installer = .Omarchy
+        k.source = "omarchy"
+        k.freshness = .Elsewhere
+        k.detail = "Omarchy keeps it up to date"
+    } else if c.marker is .Some(m) {
+        cli_facts(mut k, checked, ins, m.0, m.1, tree)
+    } else {
+        for n in s.npx { if n.name == name { npx_facts(mut k, cfg, checked, n, tree); return k } }
+        k.detail = "No marker and no npx record, so nothing says where it came from"
+    }
+    k
+}
+
+priv const KEPT_EDITS: str = "Changed here since it was installed. An update would replace your edits"
+
+priv fn cli_facts(mut k: aluco.Skill, checked: aluco.Checked, ins: aluco.Installers, cli: str, wrote: str, tree: aluco.Tree) {
+    k.installer = .Cli
+    k.source = cli.clone()
+    k.written_by = wrote.clone()
+    k.runs = "$cli skill install"
+    if checked.print_of(cli, wrote, k.name) is .Some(print) && print != tree.fingerprint() {
+        k.freshness = .Edited
+        k.detail = KEPT_EDITS.clone()
+        return
+    }
+    for t in ins.clis {
+        if t.name != cli { continue }
+        k.freshness = t.state
+        k.detail = t.detail.clone()
+        if t.version != "" && newer(t.version, wrote) {
+            k.freshness = .BehindCli
+            k.detail = "Written by $wrote, and $cli is now ${t.version}"
+        } else if t.state is .BehindCli {
+            k.freshness = .Current
+            k.detail = "Written by $wrote, the version you have"
+        }
+        if t.state is .CliBehind && k.freshness is .CliBehind { k.runs = t.upgrade.clone() }
+    }
+}
+
+priv fn npx_facts(mut k: aluco.Skill, cfg: aluco.Config, checked: aluco.Checked, n: aluco.NpxEntry, tree: aluco.Tree) {
+    k.installer = .Npx
+    k.source = n.source.clone()
+    k.installed_at = if n.updated_at != "" { n.updated_at.clone() } else { n.installed_at.clone() }
+    if n.kind == "local" {
+        k.freshness = .Local
+        k.detail = "Installed from a folder on this machine, so there's nothing to compare it with"
+        return
+    }
+    k.third_party = !cfg.is_mine(n.source)
+    k.runs = "npx skills update -g ${k.name}"
+    let update = false
+    let asked = false
+    for c in checked.npx {
+        if c.name != k.name || c.hash != n.hash { continue }
+        asked = true
+        update = c.update
+        if c.trouble != "" { k.freshness = .Failed; k.detail = "The check failed: ${c.trouble}"; return }
+    }
+    if n.hash != "" && tree.files.len() > 0 && tree.npx_hash() != n.hash {
+        k.freshness = .Edited
+        k.detail = if update { "$KEPT_EDITS. ${n.source} has a newer copy too" } else { KEPT_EDITS.clone() }
+    } else if update {
+        k.freshness = .Update
+        k.detail = "${n.source} has a newer copy"
+    } else if asked {
+        k.freshness = .Current
+        k.detail = "The same as ${n.source}"
+    } else {
+        k.freshness = .Unchecked
+        k.detail = if checked.npx_trouble != "" { "The check failed: ${checked.npx_trouble}" } else { "Not checked yet" }
+        if checked.npx_trouble != "" { k.freshness = .Failed }
+    }
+}
+
+/// One skill in one agent, from what the agent finds and its own settings.
+priv fn cell(p: aluco.Place, s: aluco.Scan, r: aluco.AgentRead, name: str) -> aluco.Cell {
+    let out = Cell { agent: r.agent.id(), switchable: r.agent.settings(p).is_some() && r.trouble == "" }
+    if r.agent is .Craze { out.note = "craze has no switch for one skill yet" }
+    if r.trouble != "" { out.note = "Its settings file has a problem: ${r.trouble}" }
+    let first = true
+    for x in r.seen {
+        if x.name != name { continue }
+        let c = s.copies[x.copy]
+        if !first {
+            // Agents that go by name keep the first. These list every one.
+            if r.agent is .Codex || c.plugin != "" { out.twice = true }
+            continue
+        }
+        first = false
+        out.read_from = p.short(x.root)
+        out.linked = x.linked
+        let marked = if r.agent.reads_manual_mark() { c.header.manual } else { c.codex_manual }
+        out.ignores_manual = c.header.manual && !marked
+        out.start = if marked { .Manual } else { .Auto }
+        match r.setting(x, c) {
+            .Off => if x.beyond_switch && c.plugin == "" { out.note = "${r.agent.label()}'s switch doesn't reach ${p.short(x.root)}" } else if c.plugin == "" { out.start = .Off; out.ignores_manual = false }
+            .Manual => { out.start = .Manual; out.ignores_manual = false }
+            .On => {}
+        }
+        if c.plugin != "" {
+            out.switchable = false
+            out.note = "Comes with the ${c.plugin} plugin, and goes off with it"
+        } else if x.beyond_switch {
+            out.switchable = false
+            out.note = "${r.agent.label()}'s switch doesn't reach ${p.short(x.root)}"
+        }
+    }
+    if first { out.switchable = false }
+    out
+}
+
+priv fn installers(p: aluco.Place, cfg: aluco.Config, s: aluco.Scan, checked: aluco.Checked) -> aluco.Installers needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let out = Installers {}
+    let names = s.cli_names()
+    let known: Vec<str> = []
+    for (n, _) in KNOWN_CLIS { known.push(n.clone()) }
+    for (n, _) in cfg.repos { known.push(n.clone()) }
+    for n in known { if !names.contains(n) && p.which(n).is_some() { names.push(n.clone()) } }
+    for name in names { out.clis.push(cli_tool(p, cfg, s, checked, name)) }
+    for n in s.npx {
+        let at: Option<u64> = .None
+        for i in 0..out.npx.len() { if out.npx[i].source == n.source { at = .Some(i) } }
+        let i = match at { .Some(i) => i, .None => { out.npx.push(NpxSource { source: n.source.clone(), mine: cfg.is_mine(n.source) }); out.npx.len() - 1 } }
+        out.npx[i].skills.push(n.name.clone())
+        for c in checked.npx {
+            if c.name != n.name || c.hash != n.hash { continue }
+            if c.update { out.npx[i].updates += 1 }
+            if c.trouble != "" { out.npx[i].failed += 1 }
+        }
+    }
+    out.npx.sort_by { a, b => a.source.cmp(b.source) }
+    out
+}
+
+priv fn cli_tool(p: aluco.Place, cfg: aluco.Config, s: aluco.Scan, checked: aluco.Checked, name: str) -> aluco.CliTool needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let t = CliTool { name: name.clone() }
+    for c in s.copies {
+        if c.marker is .Some(m) && m.0 == name && c.plugin == "" {
+            t.skills.push(std.path.file_name(c.dir) ?? c.dir.clone())
+            if t.written_by == "" || newer(t.written_by, m.1) { t.written_by = m.1.clone() }
+        }
+    }
+    let asked = checked.cli(name)
+    if p.which(name) is .Some(path) {
+        t.path = p.short(path)
+        t.version = p.version_of(path)
+        if t.version == "" && asked is .Some(c) { t.version = c.version.clone() }
+    }
+    if asked is .Some(c) { t.newest = c.newest.clone() }
+    if t.path == "" {
+        t.state = .Unknown
+        t.detail = "$name isn't on this machine, so its skill can't be updated"
+    } else if t.version == "" {
+        t.state = .Unknown
+        t.detail = "$name doesn't say which version it is"
+    } else if t.newest != "" && newer(t.newest, t.version) {
+        t.state = .CliBehind
+        t.detail = "$name is ${t.version}, and ${t.newest} is out"
+        let (line, secret) = upgrade_line(p, cfg, name, p.long(t.path))
+        t.upgrade = line
+        t.needs_password = secret
+    } else if t.written_by != "" && newer(t.version, t.written_by) {
+        t.state = .BehindCli
+        t.detail = "Written by ${t.written_by}, and $name is now ${t.version}"
+    } else if asked is .Some(c) {
+        if c.trouble != "" { t.state = .Failed; t.detail = "The check failed: ${c.trouble}" }
+        else { t.state = .Current; t.detail = "$name ${t.version} is the newest" }
+    } else {
+        t.state = .Unchecked
+        t.detail = "Not checked yet"
+    }
+    t
+}
+
+/// The line that upgrades one CLI the way it was installed, and whether it asks for a password.
+pub fn upgrade_line(p: aluco.Place, cfg: aluco.Config, name: str, path: str) -> (str, bool) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let real = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => path.clone() }
+    if path.contains("/mise/") || real.contains("/mise/") {
+        return if cfg.repo_of(name) is .Some(repo) { ("mise upgrade github:$repo", false) } else { ("mise upgrade $name", false) }
+    }
+    if real.contains("/linuxbrew/") { return ("brew upgrade $name", false) }
+    if real.starts_with("/usr/") || real.starts_with("/opt/") {
+        if p.which("dpkg").is_some() {
+            let r = p.run(p.home, "dpkg", ["-S", real.clone()], 10)
+            if r.ok { return ("sudo apt install --only-upgrade ${r.out.split(":").get_cloned(0) ?? name.clone()}", true) }
+        }
+        if p.which("pacman").is_some() {
+            let r = p.run(p.home, "pacman", ["-Qqo", real], 10)
+            if r.ok { return if p.which("omarchy").is_some() { ("omarchy update", true) } else { ("sudo pacman -Syu", true) } }
+        }
+    }
+    ("", false)
+}

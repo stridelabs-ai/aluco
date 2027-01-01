@@ -1,0 +1,103 @@
+/// Your own choices: `~/.config/aluco/config.toml`. Aluco edits single values in it and leaves
+/// your comments and order alone.
+///
+/// ```toml
+/// mine = ["your-github-name"]      # owners whose skills aren't marked third-party
+/// ignore = ["reaches-claude-plans"] # problems you don't want to see
+///
+/// [cli.prox]
+/// repo = "someone/prox"            # where a CLI's releases are
+///
+/// [[machine]]
+/// name = "build-box"
+/// ssh = "build-box"                # any name your SSH config knows
+/// ```
+namespace aluco
+
+pub struct Peer {
+    pub name: str
+    pub ssh: str
+}
+
+pub struct Config {
+    pub mine: Vec<str> = []
+    pub ignore: Vec<str> = []
+    /// CLI name, then `owner/repo`.
+    pub repos: Vec<(str, str)> = []
+    pub machines: Vec<aluco.Peer> = []
+    /// Skills you said differ between machines on purpose: `machine/skill`.
+    pub differs: Vec<str> = []
+}
+
+/// CLIs known to install their own skills, and the GitHub repository each is released from.
+pub const KNOWN_CLIS: [(str, str); 6] = [
+    ("craze", "charliek/craze"),
+    ("parcel", "charliek/parcel"),
+    ("prox", "charliek/prox"),
+    ("strix", "charliek/strix"),
+    ("codelens", "charliek/codelens"),
+    ("roostctl", "charliek/roost"),
+]
+
+pub struct ConfigError { pub message: str }
+
+pub fn config_path(p: aluco.Place) -> str { std.path.join(p.config, "config.toml") }
+
+pub fn Config.read(p: aluco.Place) -> aluco.Config needs { std.sys.Fs } fails { aluco.ConfigError } {
+    let text = read_or_empty(config_path(p)) catch { e => fail ConfigError { message: "${p.short(config_path(p))} couldn't be read: $e" } }
+    Config.parse(text)?
+}
+
+pub fn Config.parse(text: str) -> aluco.Config fails { aluco.ConfigError } {
+    let doc = toml.parse(text) catch { e => fail ConfigError { message: toml_trouble(e) } }
+    let c = Config {}
+    c.mine = strs_at(doc, "mine")
+    c.ignore = strs_at(doc, "ignore")
+    c.differs = strs_at(doc, "differs")
+    if doc.get("cli") is .Some(v) && v is .Table(t) {
+        for e in t { if e.value.get_str("repo") is .Some(r) { c.repos.push((e.key.clone(), r.clone())) } }
+    }
+    if doc.get("machine") is .Some(v) && v is .Array(items) {
+        for it in items {
+            let name = it.get_str("name") ?? ""
+            if name == "" { continue }
+            c.machines.push(Peer { name: name.clone(), ssh: it.get_str("ssh") ?? name })
+        }
+    }
+    c
+}
+
+priv fn strs_at(doc: toml.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if doc.get(key) is .Some(v) && v is .Array(items) {
+        for it in items { if it is .Str(s) { out.push(s.clone()) } }
+    }
+    out
+}
+
+/// `owner/repo` for a CLI's releases: yours first, then the ones Aluco knows.
+pub fn Config.repo_of(c: aluco.Config, cli: str) -> Option<str> {
+    for (n, r) in c.repos { if n == cli { return .Some(r.clone()) } }
+    for (n, r) in KNOWN_CLIS { if n == cli { return .Some(r.clone()) } }
+    .None
+}
+
+/// Whether `source` (`owner/repo`) belongs to an owner you called yours.
+pub fn Config.is_mine(c: aluco.Config, source: str) -> bool {
+    let owner = source.split("/").get_cloned(0) ?? ""
+    c.mine.contains(owner)
+}
+
+/// A file's text, or nothing when there's no such file.
+pub fn read_or_empty(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read(path) catch { e => if e.kind is .NotFound { return "" } else { fail e } }
+    std.text.from_utf8_lossy(bytes)
+}
+
+/// A file's text, or nothing when it's missing or can't be read. For details a reader can do
+/// without; anything a person should hear about goes through `read_or_empty`.
+pub fn read_if_can(path: str) -> str needs { std.sys.Fs } {
+    read_or_empty(path) catch { std.sys.IoError { .. } => return NOTHING.clone() }
+}
+
+priv const NOTHING: str = ""

@@ -1,0 +1,92 @@
+/// What a skill's own files say about it: SKILL.md's header, and the extra file Codex reads.
+namespace aluco
+
+/// The start of a SKILL.md, between its `---` lines.
+pub struct Header {
+    pub name: str = ""
+    pub description: str = ""
+    /// `disable-model-invocation: true`.
+    pub manual: bool = false
+}
+
+/// The largest SKILL.md worth reading. Agents stop long before this.
+pub const SKILL_BYTES: u64 = 1_048_576
+
+/// Reads the header. Text without one, or with one that isn't YAML, falls back to reading the
+/// plain `key: value` lines, as agents do with a description that holds a stray colon.
+pub fn Header.parse(text: str) -> aluco.Header {
+    let .Some(block) = header_block(text) else { return Header {} }
+    let doc = yaml.Doc.parse(block) catch { yaml.Error { .. } => { return header_by_line(block) } }
+    let .Some(root) = doc.root_id() else { return Header {} }
+    Header {
+        name: yaml_field(doc, root, "name").trim()
+        description: yaml_field(doc, root, "description").trim()
+        manual: is_yes(yaml_field(doc, root, "disable-model-invocation"))
+    }
+}
+
+priv fn yaml_field(doc: yaml.Doc, at: yaml.NodeId, key: str) -> str {
+    let .Some(id) = doc.get(at, key) else { return "" }
+    doc.as_str(id) ?? ""
+}
+
+priv fn is_yes(v: str) -> bool { v == "true" || v == "True" || v == "TRUE" }
+
+priv fn header_block(text: str) -> Option<str> {
+    let t = if text.starts_with("\u{FEFF}") { text[3..text.len()].clone() } else { text.clone() }
+    if !t.starts_with("---\n") && !t.starts_with("---\r\n") { return .None }
+    let out = ""
+    let first = true
+    for line in t.split("\n") {
+        if first { first = false; continue }
+        let bare = if line.ends_with("\r") { line[0..line.len() - 1].clone() } else { line.clone() }
+        if bare == "---" { return .Some(out) }
+        out.push(bare)
+        out.push("\n")
+    }
+    .None
+}
+
+priv fn header_by_line(block: str) -> aluco.Header {
+    let h = Header {}
+    for line in block.lines() {
+        let at = line.find(":") ?? 0
+        if at == 0 { continue }
+        let key = line[0..at].trim()
+        let value = unquoted(line[at + 1..line.len()].trim())
+        if key == "name" { h.name = value.clone() }
+        if key == "description" { h.description = value.clone() }
+        if key == "disable-model-invocation" { h.manual = is_yes(value) }
+    }
+    h
+}
+
+priv fn unquoted(v: str) -> str {
+    let n = v.len()
+    if n >= 2 && (v.byte(0) == '"' || v.byte(0) == '\'') && v.byte(n - 1) == v.byte(0) { return v[1..n - 1].clone() }
+    v.clone()
+}
+
+/// Whether `agents/openai.yaml` tells Codex not to start the skill by itself.
+pub fn codex_manual(text: str) -> bool {
+    let doc = yaml.Doc.parse(text) catch { yaml.Error { .. } => { return false } }
+    let .Some(root) = doc.root_id() else { return false }
+    let .Some(policy) = doc.get(root, "policy") else { return false }
+    let .Some(v) = doc.get(policy, "allow_implicit_invocation") else { return false }
+    (doc.as_str(v) ?? "") == "false"
+}
+
+/// What `agents/openai.yaml` needs to hold for Codex to leave a manual skill alone.
+pub const CODEX_MANUAL_FILE: str = "policy:\n  allow_implicit_invocation: false\n"
+
+/// The CLI and version in a marker file, such as `managed by prox skill install (0.5.1)`.
+pub fn read_marker(text: str) -> Option<(str, str)> {
+    let line = text.trim()
+    if !line.starts_with("managed by ") { return .None }
+    let words = line.split(" ")
+    if words.len() < 3 { return .None }
+    let open = line.find("(") ?? line.len()
+    let close = line.find(")") ?? line.len()
+    let version = if open < close { line[open + 1..close].clone() } else { "" }
+    .Some((words[2].clone(), version))
+}

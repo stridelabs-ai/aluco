@@ -1,0 +1,209 @@
+/// The facts Aluco reports, as the JSON the command prints and the window reads. Every machine
+/// answers in this shape, so a field is only ever added: `FORMAT` goes up when an older reader
+/// could misread a newer answer.
+namespace aluco
+
+pub const VERSION: str = "0.1.0"
+/// The number an answer carries as `format`.
+pub const FORMAT: u64 = 1
+
+/// Whether and how a skill starts in one agent.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Start {
+    /// The agent may start it by itself.
+    Auto
+    /// It starts only when you type its name.
+    Manual
+    /// Switched off in the agent's own settings.
+    Off
+    /// Not in any folder the agent reads.
+    Missing
+}
+
+/// How a skill's copy on this machine compares with where it came from.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Freshness {
+    Current
+    /// A newer copy is out, and its installer can fetch it.
+    Update
+    /// The CLI that wrote it is newer than the skill it wrote.
+    BehindCli
+    /// A newer release of the CLI is out.
+    CliBehind
+    /// Changed on this machine since it was installed.
+    Edited
+    /// Its check didn't finish.
+    Failed
+    /// It came from a folder on this machine.
+    Local
+    /// Not checked yet.
+    Unchecked
+    /// Something else keeps it up to date: Omarchy, or the plugin it comes with.
+    Elsewhere
+    /// Nothing says where it came from.
+    Unknown
+}
+
+/// Who installed a skill.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Installer {
+    /// A command line tool that ships its own skill.
+    Cli
+    /// `npx skills`.
+    Npx
+    /// Omarchy's own skills, which it links and keeps up to date.
+    Omarchy
+    /// An agent's plugin.
+    Plugin
+    Unknown
+}
+
+@derive(std.Json)
+pub struct Machine {
+    pub host: str = ""
+    /// The system's own name for itself, such as `Pop!_OS 24.04 LTS`.
+    pub os: str = ""
+    pub arch: str = ""
+    pub home: str = ""
+    /// Set while `--root` points everything at a throwaway folder.
+    pub sandbox: bool = false
+}
+
+@derive(std.Json)
+pub struct AgentInfo {
+    pub id: str = ""
+    pub label: str = ""
+    pub installed: bool = false
+    pub version: str = ""
+    /// How many skills it loads, off ones left out.
+    pub finds: u64 = 0
+    /// The settings file that holds its switches, with `~` for the home folder.
+    pub settings: str = ""
+    pub switchable: bool = false
+    /// Why a settings file couldn't be read, or nothing.
+    pub trouble: str = ""
+}
+
+/// One skill in one agent.
+@derive(std.Json)
+pub struct Cell {
+    pub agent: str = ""
+    pub start: aluco.Start = aluco.Start.Missing
+    /// Marked manual in SKILL.md, but this agent starts it by itself anyway.
+    pub ignores_manual: bool = false
+    /// Loaded from two places at once.
+    pub twice: bool = false
+    /// The folder the agent reads it from.
+    pub read_from: str = ""
+    /// It's a link there, not the skill's own folder.
+    pub linked: bool = false
+    pub switchable: bool = false
+    /// Why it can't be switched, when it can't.
+    pub note: str = ""
+}
+
+@derive(std.Json)
+pub struct Skill {
+    pub name: str = ""
+    pub description: str = ""
+    /// Its real folder, with `~` for the home folder.
+    pub dir: str = ""
+    pub installer: aluco.Installer = aluco.Installer.Unknown
+    /// The CLI that ships it (`Cli`), or the repository it came from (`Npx`).
+    pub source: str = ""
+    /// The CLI version written in its marker.
+    pub written_by: str = ""
+    pub installed_at: str = ""
+    /// Comes from an owner you haven't called yours.
+    pub third_party: bool = false
+    pub freshness: aluco.Freshness = aluco.Freshness.Unknown
+    /// One line on `freshness`.
+    pub detail: str = ""
+    /// What an update runs, or nothing when Aluco can't update it.
+    pub runs: str = ""
+    pub cells: Vec<aluco.Cell> = []
+}
+
+@derive(std.Json)
+pub struct Line {
+    pub file: str = ""
+    pub line: u64 = 0
+    pub text: str = ""
+}
+
+/// Something Aluco can do about a problem, or a step that is yours.
+@derive(std.Json)
+pub struct Remedy {
+    /// The button's words, or nothing when there's no button.
+    pub label: str = ""
+    /// The `aluco` arguments that do it, or nothing when it's yours to do.
+    pub args: Vec<str> = []
+    /// A file to add by hand, and what goes in it.
+    pub file: str = ""
+    pub content: str = ""
+}
+
+@derive(std.Json)
+pub struct Problem {
+    /// Stable while the same thing is wrong, so it can be ignored.
+    pub id: str = ""
+    /// You asked not to be shown this one.
+    pub ignored: bool = false
+    pub title: str = ""
+    pub detail: str = ""
+    pub skills: Vec<str> = []
+    pub lines: Vec<aluco.Line> = []
+    pub remedy: aluco.Remedy = aluco.Remedy {}
+}
+
+/// A command line tool that installs its own skills.
+@derive(std.Json)
+pub struct CliTool {
+    pub name: str = ""
+    /// Empty when it isn't on this machine.
+    pub path: str = ""
+    pub version: str = ""
+    pub newest: str = ""
+    /// The version its skills were written by; the oldest when they differ.
+    pub written_by: str = ""
+    pub skills: Vec<str> = []
+    pub state: aluco.Freshness = aluco.Freshness.Unchecked
+    pub detail: str = ""
+    /// How this copy gets upgraded: the line to run, and whether it asks for a password.
+    pub upgrade: str = ""
+    pub needs_password: bool = false
+}
+
+@derive(std.Json)
+pub struct NpxSource {
+    pub source: str = ""
+    pub skills: Vec<str> = []
+    pub updates: u64 = 0
+    pub failed: u64 = 0
+    pub mine: bool = false
+}
+
+@derive(std.Json)
+pub struct Installers {
+    pub clis: Vec<aluco.CliTool> = []
+    pub npx: Vec<aluco.NpxSource> = []
+}
+
+/// Everything about one machine: what `aluco status --json` prints.
+@derive(std.Json)
+pub struct Status {
+    pub format: u64 = aluco.FORMAT
+    pub aluco: str = aluco.VERSION
+    /// Unix seconds.
+    pub read_at: i64 = 0
+    /// When updates were last checked, or 0.
+    pub checked_at: i64 = 0
+    pub machine: aluco.Machine = aluco.Machine {}
+    pub agents: Vec<aluco.AgentInfo> = []
+    pub skills: Vec<aluco.Skill> = []
+    pub problems: Vec<aluco.Problem> = []
+    pub installers: aluco.Installers = aluco.Installers {}
+}

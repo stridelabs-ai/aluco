@@ -1,0 +1,31 @@
+# Tries the newest Blood release every week, so a break shows up before we need the upgrade. It
+# never changes the repo; the blood-upgrade skill does that on purpose.
+name: Newest Blood
+
+on:
+  schedule:
+    - cron: "17 9 * * 1"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: A Blood version, or empty for the newest
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  try:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.5"
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-19 lld-19 strace
+      - run: scripts/try-blood.sh ${VERSION:+"$VERSION"}
+        env:
+          VERSION: ${{ inputs.version }}
