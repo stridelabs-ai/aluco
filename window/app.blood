@@ -1,0 +1,188 @@
+/// What the window is showing and how a press changes it. Nothing here draws or starts a process:
+/// a change that needs the command leaves an `Ask`, which the main loop runs.
+namespace aluco_window
+
+@derive(Copy, Eq)
+pub enum Page { Skills, Skill, Updates, Problems, Installers }
+
+@derive(Copy, Eq)
+pub enum Filter { All, Updates, Problem, ThirdParty }
+
+/// One switch someone pressed and hasn't applied.
+@derive(Eq)
+pub struct Flip {
+    pub skill: str
+    pub agent: str
+    pub on: bool
+}
+
+/// What an answer from the command is for.
+@derive(Copy, Eq)
+pub enum For { Status, Check }
+
+/// A command to run: `aluco --json <args>`.
+pub struct Ask {
+    pub args: Vec<str>
+    pub goal: For
+}
+
+pub enum Msg {
+    Go { page: Page }
+    Open { skill: str }
+    Pick { filter: Filter }
+    Find { text: str }
+    Press { skill: str, agent: str }
+    Discard
+    Check
+    Reload
+    Lines { id: str }
+    Copy { text: str }
+    Dismiss
+    Answer { goal: For, text: str, ok: bool }
+    Tick
+    Control
+    Close
+}
+
+pub struct App {
+    pub page: Page = .Skills
+    pub skill: str = ""
+    pub filter: Filter = .All
+    pub find: str = ""
+    pub status: Option<aluco.Status> = .None
+    pub flips: Vec<Flip> = []
+    /// Problems whose lines are open.
+    pub shown_lines: Vec<str> = []
+    /// Commands waiting to start, and what the running ones are for.
+    pub asks: Vec<Ask> = []
+    pub running: Vec<For> = []
+    /// Something that went wrong, shown until it's dismissed.
+    pub trouble: str = ""
+    /// The time in unix seconds, for "2 minutes ago".
+    pub now: i64 = 0
+    /// Text to put on the clipboard.
+    pub copied: str = ""
+    pub sandbox: str = ""
+    pub quit: bool = false
+    /// A test is waiting at the control socket.
+    pub control: bool = false
+}
+
+pub fn App.start(sandbox: str) -> App {
+    let a = App { sandbox: sandbox.clone() }
+    a.ask(["status"], .Status)
+    a
+}
+
+pub fn App.ask(mut a: App, args: Vec<str>, goal: For) { a.asks.push(Ask { args: args.clone(), goal }) }
+
+pub fn App.is_busy(a: App, goal: For) -> bool {
+    if a.running.contains(goal) { return true }
+    for x in a.asks { if x.goal == goal { return true } }
+    false
+}
+
+pub fn App.update(mut a: App, move msg: Msg) {
+    match move msg {
+        .Go { page } => a.page = page
+        .Open { skill } => { a.skill = skill; a.page = .Skill }
+        .Pick { filter } => a.filter = filter
+        .Find { text } => a.find = text
+        .Press { skill, agent } => a.press(skill, agent)
+        .Discard => a.flips.clear()
+        .Check => if !a.is_busy(.Check) { a.ask(["updates"], .Check) }
+        .Reload => if !a.is_busy(.Status) { a.ask(["status"], .Status) }
+        .Lines { id } => {
+            let at: Option<u64> = .None
+            for i in 0..a.shown_lines.len() { if a.shown_lines[i] == id { at = .Some(i) } }
+            if at is .Some(i) { let _ = a.shown_lines.remove(i) ?? "" } else { a.shown_lines.push(id) }
+        }
+        .Copy { text } => a.copied = text
+        .Dismiss => a.trouble = ""
+        .Answer { goal, text, ok } => a.answer(goal, text, ok)
+        .Tick => {}
+        .Control => a.control = true
+        .Close => a.quit = true
+    }
+}
+
+priv fn App.press(mut a: App, skill: str, agent: str) {
+    let .Some(c) = a.cell(skill, agent) else { return }
+    if !c.switchable { return }
+    for i in 0..a.flips.len() {
+        if a.flips[i].skill == skill && a.flips[i].agent == agent { a.flips.retain { f => !(f.skill == skill && f.agent == agent) }; return }
+    }
+    a.flips.push(Flip { skill: skill.clone(), agent: agent.clone(), on: c.start is .Off })
+}
+
+pub fn App.cell(a: App, skill: str, agent: str) -> Option<aluco.Cell> {
+    let .Some(st) = a.status else { return .None }
+    for k in st.skills { if k.name == skill { for c in k.cells { if c.agent == agent { return .Some(c.clone()) } } } }
+    .None
+}
+
+pub fn App.flipped(a: App, skill: str, agent: str) -> Option<bool> {
+    for f in a.flips { if f.skill == skill && f.agent == agent { return .Some(f.on) } }
+    .None
+}
+
+priv fn App.answer(mut a: App, goal: For, text: str, ok: bool) {
+    a.running.retain { g => g != goal }
+    if !ok {
+        a.trouble = trouble_in(text)
+        return
+    }
+    match goal {
+        .Status | .Check => try {
+            a.status = .Some(std.json.decode<aluco.Status>(text)?)
+            a.trouble = ""
+        } catch { std.json.Bad { .. } => a.trouble = "The aluco command gave an answer this window can't read. Is it from another version?" }
+    }
+}
+
+/// What the command said went wrong: `{"error": "..."}`, or its own words.
+pub fn trouble_in(text: str) -> str {
+    let c = std.json.Cursor.new(text)
+    let found = c.opt_str("error") catch { std.json.Bad { .. } => .None }
+    match found { .Some(e) => e, .None => if text.trim() == "" { "The aluco command stopped without an answer" } else { text.trim() } }
+}
+
+/// Whether a row belongs under the chosen filter.
+pub fn Filter.keeps(f: Filter, k: aluco.Skill) -> bool {
+    match f {
+        .All => true
+        .Updates => k.freshness is .Update || k.freshness is .BehindCli || k.freshness is .CliBehind
+        .Problem => { for c in k.cells { if c.twice || c.ignores_manual || c.start is .Missing { return true } }; false }
+        .ThirdParty => k.third_party
+    }
+}
+
+pub fn behind(st: aluco.Status) -> u64 {
+    let n: u64 = 0
+    for k in st.skills { if Filter.Updates.keeps(k) { n += 1 } }
+    n
+}
+
+pub fn open_problems(st: aluco.Status) -> u64 {
+    let n: u64 = 0
+    for p in st.problems { if !p.ignored { n += 1 } }
+    n
+}
+
+/// `2 minutes ago`, from unix seconds.
+pub fn ago(now: i64, then: i64) -> str {
+    let s = if now > then { now - then } else { 0 }
+    if s < 60 { return "just now" }
+    let (n, unit) = if s < 3600 { (s / 60, "minute") } else if s < 86400 { (s / 3600, "hour") } else { (s / 86400, "day") }
+    "$n $unit${if n == 1 { "" } else { "s" }} ago"
+}
+
+/// `Dec 6` from `2026-12-06T10:00:00Z`.
+pub fn day(iso: str) -> str {
+    if iso.len() < 10 { return "" }
+    let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    let m = std.num.parse_u64(iso[5..7].clone()) ?? 0
+    let d = std.num.parse_u64(iso[8..10].clone()) ?? 0
+    if m == 0 || m > 12 { return "" }
+    "${months[m - 1]} $d"
+}

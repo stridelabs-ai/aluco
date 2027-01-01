@@ -29,28 +29,64 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           version: "0.13.5"
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-19 lld-19 strace
+      - run: scripts/setup/linux-packages.sh command
       - run: make setup
       - run: make test
       - run: make functional
 
-  # The same on Arch, which Omarchy is built on.
-  command-arch:
-    name: Command (Arch)
+  # Everything on Arch, which Omarchy is built on, the window included.
+  arch:
+    name: Command and window (Arch)
     runs-on: ubuntu-24.04
     container: archlinux:latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
-      - run: pacman -Syu --noconfirm --needed base-devel clang lld git uv python strace
+      - run: pacman -Syu --noconfirm --needed git
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - run: scripts/setup/linux-packages.sh window
+      - run: scripts/setup/wgpu.sh
       - run: make setup
       - run: make test
       - run: make functional
+      - run: xvfb-run -a make window
+      - run: make pictures
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures-arch
+          path: build/pictures/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The real window on Ubuntu, drawn by a software Vulkan driver.
+  window:
+    name: Window (Ubuntu)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.5"
+      - run: scripts/setup/linux-packages.sh window
+      - run: scripts/setup/wgpu.sh
+      - run: make setup
+      - run: xvfb-run -a make window
+      - run: make pictures
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures-ubuntu
+          path: build/pictures/
+          if-no-files-found: ignore
+          retention-days: 7
 
   ci-success:
-    needs: [command, command-arch]
+    needs: [command, arch, window]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

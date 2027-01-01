@@ -10,9 +10,9 @@ from pathlib import Path
 from home import Home
 
 
-def build(path: Path) -> Home:
+def build(path: Path, home: Home | None = None) -> Home:
     """A busy machine: every state the grid, Updates, Problems and Installers can show."""
-    home = Home(path=path, bait=path.parent)
+    home = home or Home(path=path, bait=path.parent)
     home.agents()
     mine = ["gauntlet", "watch-pr", "release", "merge-pr", "deploy-build", "discovery"]
     for name in mine:

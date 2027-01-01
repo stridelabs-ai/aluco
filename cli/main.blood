@@ -23,6 +23,8 @@ priv enum Verb {
         @cli.Command(long: "last", help: "Show the last check instead of checking now")
         last: bool,
     },
+    @cli.Command(help: "Open the window")
+    App,
 }
 
 @derive(cli.Command)
@@ -36,6 +38,9 @@ pub struct Stop {
     pub message: str
     pub code: u8 = 1
 }
+
+@derive(std.Json)
+priv struct Trouble { priv error: str = "" }
 
 priv fn say(text: str) needs { std.sys.Stdio } {
     let _ = std.sys.Stdio.write_out_or_broken_pipe(text) catch { std.sys.IoError { .. } => false }
@@ -58,8 +63,10 @@ priv fn config(p: aluco.Place) -> aluco.Config needs { std.sys.Fs } fails { Stop
 priv fn run(a: Args) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Random } fails { Stop } {
     let p = place(a.everywhere.root)?
     let json = a.everywhere.json
+    if a.verb is .App { open_window(p)?; return }
     let cfg = config(p)?
     match a.verb {
+        .App => {}
         .Status => {
             let st = aluco.build_status(p, cfg, aluco.Scan.read(p), aluco.Checked.read(p), now())
             say(if json { "${std.json.encode(st)}\n" } else { status_text(st) })
@@ -77,6 +84,37 @@ priv fn run(a: Args) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.S
             }
             let st = aluco.build_status(p, cfg, scan, checked, now())
             say(if json { "${std.json.encode(st)}\n" } else { updates_text(st) })
+        }
+    }
+}
+
+/// Starts the window on its own and comes straight back. The window asks the desktop for a title
+/// bar, which GNOME on Wayland doesn't draw, so there it runs through X11.
+priv fn open_window(p: aluco.Place) needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Stop } {
+    let beside = std.path.join(std.path.parent(std.sys.Process.self_path() ?? "") ?? "", "aluco-window")
+    let _ = std.sys.Fs.stat(beside) catch { std.sys.IoError { .. } => fail Stop { message: "The window isn't installed here, only the command" } }
+    let cmd = std.sys.command(beside)
+    if p.sandbox { cmd.args.push("--root"); cmd.args.push(p.home.clone()) }
+    let x11 = (std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "").lower().contains("gnome") && std.sys.Env.var_non_empty("DISPLAY").is_some()
+    let env: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() {
+        if (k == "WAYLAND_DISPLAY" && x11) || (k == "HOME" && p.sandbox) { continue }
+        env.push("$k=$v")
+    }
+    if p.sandbox { env.push("HOME=${p.home}") }
+    cmd.env = .Some(env)
+    aluco.make_dirs(p.state) catch { std.sys.IoError { .. } => fail Stop { message: "${p.short(p.state)} couldn't be made" } }
+    let how = std.sys.SpawnOptions { detached: true, ..std.sys.SpawnOptions.piped() }
+    how.stdin = .Null
+    how.stdout = .Null
+    how.stderr = .File { path: std.path.join(p.state, "window.log") }
+    let child = try { std.sys.spawn_io(cmd, how)? } catch { std.sys.IoError { kind, .. } => fail Stop { message: "The window couldn't start: ${kind.message()}" } }
+    let done = (move child).detach()
+    match move done {
+        .Ok { value: _ } => {}
+        .Err { error } => {
+            let std.sys.IoDetachError { child: left, error: _ } = move error
+            let _ = (move left).close_exit() ?? std.sys.Exit.Unknown
         }
     }
 }
@@ -100,6 +138,10 @@ priv fn answer() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys
             return 0
         }
     }
-    try { run(args)? } catch { Stop { message, code } => { std.sys.Stdio.eprintln(message); return code } }
+    try { run(args)? } catch { Stop { message, code } => {
+        // A program reading the JSON hears about it there; a person, on the error stream.
+        if args.everywhere.json { say("${std.json.encode(Trouble { error: message.clone() })}\n") } else { std.sys.Stdio.eprintln(message) }
+        return code
+    } }
     0
 }

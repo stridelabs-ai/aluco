@@ -1,0 +1,118 @@
+/// The control socket: how tests drive the window. They see what a screen reader sees, and press
+/// with the same events a mouse makes. It only exists when `--control PATH` asks for it, and only
+/// the same user can open it.
+///
+/// Each connection sends one line of JSON and gets one back:
+///   {"do": "tree"}                          every node: role, name, value, place
+///   {"do": "click", "x": 10, "y": 20}       a press and release there
+///   {"do": "scroll", "x": .., "y": .., "by": 200}
+///   {"do": "type", "text": "gau"}           typing, into whatever has the focus
+///   {"do": "shot", "path": "/abs/file.png"}
+namespace aluco_window
+
+@derive(std.Json)
+priv struct Request {
+    priv r#do: str = ""
+    priv x: f64 = 0.0
+    priv y: f64 = 0.0
+    priv by: f64 = 0.0
+    priv text: str = ""
+    priv path: str = ""
+}
+
+@derive(std.Json)
+priv struct Node {
+    priv role: str = ""
+    priv name: str = ""
+    priv value: str = ""
+    priv x: f64 = 0.0
+    priv y: f64 = 0.0
+    priv w: f64 = 0.0
+    priv h: f64 = 0.0
+}
+
+@derive(std.Json)
+priv struct Reply {
+    priv ok: bool = true
+    priv error: str = ""
+    priv busy: bool = false
+    priv nodes: Vec<Node> = []
+}
+
+priv fn answer_control(listener: std.os.Fd, mut r: ui.app.Runner<Win, Msg>, a: App) needs { ui.WindowHost, std.sys.Unix, std.sys.Fs } {
+    let conn = std.sys.Unix.accept(listener) catch { std.sys.IoError { .. } => return }
+    let reader = std.io.FdLineReader.new(move conn, "control", std.io.Options.default())
+    let line = reader.next_line() ?? .None
+    let fd = reader.into_fd()
+    if line is .Some(text) {
+        let reply = try { perform(std.json.decode<Request>(text)?, mut r, a) } catch { std.json.Bad { .. } => Reply { ok: false, error: "not a request" } }
+        let _ = std.sys.Fs.write_all(fd, "${std.json.encode(reply)}\n") ?? ()
+    }
+    let _ = std.sys.Fs.close(move fd) ?? ()
+}
+
+priv fn perform(q: Request, mut r: ui.app.Runner<Win, Msg>, a: App) -> Reply needs { ui.WindowHost } {
+    let out = Reply { busy: a.running.len() > 0 || a.asks.len() > 0 }
+    let x = (q.x * 16.0).to_i32()
+    let y = (q.y * 16.0).to_i32()
+    if q.r#do == "idle" {}
+    else if q.r#do == "tree" { out.nodes = tree(mut r) }
+    else if q.r#do == "click" {
+        let _ = r.with_window(.Main) { mut w =>
+            let _ = w.post_event(ui.engine.EV_MOVE, 0, x, y)
+            let _ = w.post_event(ui.engine.EV_DOWN, 0, x, y)
+            let _ = w.post_event(ui.engine.EV_UP, 0, x, y)
+        }
+    } else if q.r#do == "type" {
+        let _ = r.with_window(.Main) { mut w =>
+            for i in 0..q.text.len() { let _ = w.post_event(ui.engine.EV_TEXT, 0, 0, q.text.byte(i).to_i32()) }
+        }
+    } else if q.r#do == "scroll" {
+        let _ = r.with_window(.Main) { mut w =>
+            let _ = w.post_event(ui.engine.EV_MOVE, 0, x, y)
+            let _ = w.post_event(ui.engine.EV_SCROLL, 0, 0, (q.by * -16.0).to_i32())
+        }
+    } else if q.r#do == "shot" {
+        let done = false
+        let _ = r.with_window(.Main) { mut w => done = w.screenshot(q.path) }
+        if !done { out.ok = false; out.error = "the picture couldn't be taken" }
+    } else { out.ok = false; out.error = "unknown request ${q.r#do}" }
+    out
+}
+
+/// The window's accessibility tree, with each node's place in the window.
+priv fn tree(mut r: ui.app.Runner<Win, Msg>) -> Vec<Node> {
+    let out: Vec<Node> = []
+    let .Some(ix) = r.find_slot(.Main) else { return out }
+    let .Some(slot) = r.take_slot(ix) else { return out }
+    let nodes: Vec<ui.engine.A11yNode> = []
+    let gone: Vec<u64> = []
+    let bytes: Vec<u8> = []
+    let _ = slot.session.scene.a11y.pack_full(mut nodes, mut gone, mut bytes)
+    r.restore_slot(ix, move slot)
+    let at: std.Map<u64, (f32, f32)> = std.Map.new()
+    for n in nodes {
+        let (px, py) = at.get_cloned(n.parent) ?? (0.0, 0.0)
+        at.insert(n.id, (px + n.x, py + n.y))
+        out.push(Node {
+            role: role_name(n.role)
+            name: slice_text(bytes, n.label_at, n.label_len)
+            value: slice_text(bytes, n.value_at, n.value_len)
+            x: (px + n.x).to_f64()
+            y: (py + n.y).to_f64()
+            w: n.w.to_f64()
+            h: n.h.to_f64()
+        })
+    }
+    out
+}
+
+priv fn slice_text(b: Vec<u8>, at: u32, len: u32) -> str {
+    let from = at.to_u64()
+    std.text.from_utf8_lossy(b.view_of()[from..from + len.to_u64()])
+}
+
+/// The roles the tests care about.
+priv fn role_name(r: u8) -> str {
+    match r { 1 => "grid", 2 => "scroll", 5 => "heading", 6 => "text", 7 => "button", 8 => "field", 10 => "dialog", _ => "group" }
+}

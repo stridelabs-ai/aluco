@@ -185,3 +185,8 @@ def test_ignored_problems_stay_out_of_the_count(home):
 def test_a_wrong_root_is_refused(home):
     home.path = home.path / "nowhere"
     assert "nowhere" in home.run("status", code=1).err
+
+
+def test_trouble_is_json_when_json_was_asked_for(home):
+    home.path = home.path / "nowhere"
+    assert "nowhere" in home.run("--json", "status", code=1).json["error"]

@@ -4,7 +4,7 @@ export BLOOD_CC ?= $(shell for c in clang-19 clang-20 clang-21 clang; do command
 SOURCES := $(shell find core cli window -name '*.blood' 2>/dev/null) workspace.blood package.lock
 PYTEST := uv run --locked --group test pytest
 
-.PHONY: help setup build check lint test functional all try clean
+.PHONY: help setup build check lint test functional window pictures all try clean
 
 help:
 	@printf '%s\n' \
@@ -12,6 +12,8 @@ help:
 	  'make build       Build build/aluco.' \
 	  'make test        Type check, lint and run the unit tests. Seconds.' \
 	  'make functional  Run the built program against throwaway homes. Seconds.' \
+	  'make window      Drive the real window the same way. Needs the graphics libraries.' \
+	  'make pictures    Take a picture of every page, in build/pictures.' \
 	  'make all         Everything CI runs here.' \
 	  'make try         Run aluco on a made-up machine, never on your own setup.'
 
@@ -20,6 +22,18 @@ setup:
 	uv sync --locked --group test
 
 build: build/aluco
+
+build/aluco-window: $(SOURCES)
+	@mkdir -p build
+	blood build --dev aluco_window.main -o $@
+
+# The window's tests, drawn off screen by any Vulkan driver, a software one included.
+window: build build/aluco-window
+	$(PYTEST) -n 2 -m window $(ARGS)
+
+# Pictures of every page on the made-up machine, in build/pictures.
+pictures: build build/aluco-window
+	uv run --locked --group test python tests/pictures.py build/pictures
 
 build/aluco: $(SOURCES)
 	@mkdir -p build
@@ -35,9 +49,9 @@ test: check lint
 	blood test
 
 functional: build
-	$(PYTEST) -n auto $(ARGS)
+	$(PYTEST) -n auto -m 'not window' $(ARGS)
 
-all: test functional
+all: test functional window
 
 clean:
 	rm -rf build

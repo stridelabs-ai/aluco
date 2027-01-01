@@ -1,0 +1,185 @@
+/// Colors, type and the small parts every page is made of. The numbers come from the design.
+namespace aluco_window
+
+pub const BACK: u32 = 0x111113
+pub const PANEL: u32 = 0x18181B
+pub const HOVER: u32 = 0x1C1C20
+pub const LINE: u32 = 0x27272A
+pub const EDGE: u32 = 0x3F3F46
+pub const INK: u32 = 0xF4F4F5
+pub const DIM: u32 = 0xA1A1AA
+pub const BLUE: u32 = 0x93BAED
+pub const AMBER: u32 = 0xE0AE57
+pub const RED: u32 = 0xFB9890
+pub const GREEN: u32 = 0x7CCD8E
+pub const ACTION: u32 = 0xDC2626
+
+pub fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
+
+pub fn type_style(mut v: ui.View<Msg>, size: f32, face: u8, c: u32) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(rgb(c)) })
+}
+
+/// One line of text as wide as it needs to be.
+pub fn word(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, c: u32) {
+    let st = type_style(mut v, size, face, c)
+    v.text(key, text, st)
+}
+
+/// Text that fills its column and wraps.
+pub fn para(mut v: ui.View<Msg>, key: str, text: str, size: f32, c: u32) {
+    let st = type_style(mut v, size, ui.FACE_REGULAR, c)
+    v.text_box(key, text, .Fill, .Hug, st)
+}
+
+pub fn mono(mut v: ui.View<Msg>, key: str, text: str, c: u32) {
+    let st = type_style(mut v, 12.0, ui.FACE_MONO, c)
+    v.text_box(key, text, .Fill, .Hug, st)
+}
+
+@derive(Copy, Eq)
+pub enum Look { Plain, Quiet, Main }
+
+pub fn button(mut v: ui.View<Msg>, key: str, label: str, look: Look, move msg: Msg) {
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)
+        pad: ui.Insets.xy(12.0, 6.0)
+        radius: 6.0
+        border_w: 1.0
+        color: .Some(rgb(if look is .Main { 0xFFFFFF } else { INK }))
+        bg: .Some(if look is .Main { rgb(ACTION) } else if look is .Plain { rgb(PANEL) } else { ui.Color.clear() })
+        border: .Some(if look is .Main { rgb(ACTION) } else if look is .Plain { rgb(EDGE) } else { ui.Color.clear() })
+        hover_bg: .Some(if look is .Main { rgb(0xEF4444) } else { rgb(LINE) })
+    })
+    v.button_box(key, label, .Hug, .Fixed(32.0), st, move msg)
+}
+
+pub fn small_button(mut v: ui.View<Msg>, key: str, label: str, look: Look, move msg: Msg) {
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center)
+        pad: ui.Insets.xy(8.0, 4.0)
+        radius: 6.0
+        border_w: 1.0
+        color: .Some(rgb(INK))
+        bg: .Some(if look is .Plain { rgb(PANEL) } else { ui.Color.clear() })
+        border: .Some(if look is .Plain { rgb(EDGE) } else { ui.Color.clear() })
+        hover_bg: .Some(rgb(LINE))
+    })
+    v.button_box(key, label, .Hug, .Fixed(26.0), st, move msg)
+}
+
+/// A colored word on a faint patch of the same color.
+pub fn badge(mut v: ui.View<Msg>, key: str, text: str, c: u32) {
+    let st = v.style(ui.Style {
+        font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
+        pad: ui.Insets.xy(6.0, 2.0)
+        radius: 4.0
+        color: .Some(rgb(c))
+        bg: .Some(ui.Color.from_rgb(c, 0.14))
+    })
+    v.text(key, text, st)
+}
+
+/// The page's name and one line on it, with its buttons at the right.
+pub fn heading(mut v: ui.View<Msg>, title: str, about: str, actions: |mut ui.View<Msg>| -> ()) {
+    v.row("heading", ui.Box { gap: 24.0, justify: .SpaceBetween }) { mut v =>
+        v.col("words", ui.Box { gap: 4.0, max_w: 640.0 }) { mut v =>
+            word(mut v, "title", title, 22.0, ui.FACE_SEMIBOLD, INK)
+            para(mut v, "about", about, 13.0, DIM)
+        }
+        v.row("actions", ui.Box { w: .Hug, gap: 8.0 }) { mut v => actions(mut v) }
+    }
+}
+
+/// A section's name with one smaller line under it.
+pub fn section(mut v: ui.View<Msg>, key: str, title: str, about: str) {
+    v.col(key, ui.Box { gap: 2.0 }) { mut v =>
+        word(mut v, "title", title, 14.0, ui.FACE_SEMIBOLD, INK)
+        if about != "" { para(mut v, "about", about, 12.0, DIM) }
+    }
+}
+
+/// The bordered box that tables and cards sit in.
+pub fn framed(mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style { radius: 8.0, border_w: 1.0, border: .Some(rgb(LINE)), clip_children: true })
+}
+
+pub fn card(mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style { radius: 8.0, border_w: 1.0, border: .Some(rgb(LINE)), bg: .Some(rgb(PANEL)), pad: ui.Insets.all(16.0) })
+}
+
+/// A table's header row.
+pub fn header_row(mut v: ui.View<Msg>, names: [str], tracks: [ui.GridTrack]) {
+    let st = v.style(ui.Style { bg: .Some(rgb(PANEL)) })
+    v.grid("head", ui.Box { style: st }, tracks) { mut v =>
+        let cell = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(rgb(DIM)), pad: ui.Insets.xy(12.0, 8.0) })
+        for i in 0..names.len() { v.text_box("h$i", names[i], .Fill, .Hug, cell) }
+    }
+    rule(mut v, "head-line")
+}
+
+pub fn rule(mut v: ui.View<Msg>, key: str) {
+    let st = v.style(ui.Style { bg: .Some(rgb(LINE)) })
+    v.rect(key, ui.Box { style: st, h: .Fixed(1.0) })
+}
+
+/// One table row over the same columns as its header.
+pub fn table_row(mut v: ui.View<Msg>, key: str, tracks: [ui.GridTrack], body: |mut ui.View<Msg>| -> ()) {
+    let st = v.style(ui.Style { hover_bg: .Some(rgb(HOVER)) })
+    v.grid(key, ui.Box { style: st }, tracks) { mut v => body(mut v) }
+}
+
+/// Plain text in a table cell.
+pub fn cell_text(mut v: ui.View<Msg>, key: str, text: str, face: u8, c: u32) {
+    let st = v.style(ui.Style { font: ui.Font.sized(13.0, face), color: .Some(rgb(c)), pad: ui.Insets.xy(12.0, 7.5) })
+    v.text_box(key, text, .Fill, .Hug, st)
+}
+
+pub fn fresh_color(f: aluco.Freshness) -> u32 {
+    match f {
+        .Update | .BehindCli | .CliBehind => BLUE
+        .Edited => AMBER
+        .Failed => RED
+        _ => DIM
+    }
+}
+
+pub fn fresh_word(k: aluco.Skill) -> str {
+    match k.freshness {
+        .Current => "Up to date"
+        .Update => "Update available"
+        .BehindCli => "Behind its CLI"
+        .CliBehind => "New CLI version"
+        .Edited => "Edited here"
+        .Failed => "Check failed"
+        .Local => "Nothing to check"
+        .Unchecked => "Not checked"
+        .Elsewhere => if k.installer is .Plugin { "With its plugin" } else { "Kept by Omarchy" }
+        .Unknown => "Can't tell"
+    }
+}
+
+pub fn by_word(k: aluco.Skill) -> str {
+    match k.installer {
+        .Cli => k.source.clone()
+        .Npx => if k.freshness is .Local { "npx, local folder" } else { "npx, ${k.source.split("/").get_cloned(0) ?? k.source.clone()}" }
+        .Omarchy => "Omarchy"
+        .Plugin => "${k.source} plugin"
+        .Unknown => "Unknown"
+    }
+}
+
+/// The short form for the grid, where room is tight.
+pub fn fresh_short(k: aluco.Skill) -> str {
+    match k.freshness {
+        .Update => "Update"
+        .BehindCli => "Behind CLI"
+        .CliBehind => "CLI behind"
+        .Local => "Local"
+        .Edited => "Edited"
+        _ => fresh_word(k)
+    }
+}
+
+/// Whether the window is about half a common screen or less, where the sides give up some room.
+pub fn is_narrow(v: ui.View<Msg>) -> bool { v.vp().w < 1080.0 }
