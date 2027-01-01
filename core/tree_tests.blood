@@ -27,3 +27,18 @@ test "changes name added, removed and edited files with their lines" {
     assert(ch[1].path == "gone.md" && ch[1].removed == 1)
     assert(ch[2].path == "new.md" && ch[2].added == 1)
 }
+
+test "the Git number is the one git gives" {
+    // git hash-object, update-index and write-tree over the same four files.
+    let t = Tree { files: [put("SKILL.md", "one\n"), put("a-b.md", "x\n"), put("a/deep/f.md", "two\n"), TreeFile { path: "run.sh", bytes: std.bytes.of_str("#!/bin/sh\n"), mode: 0o755 }, put(".prox-managed", "x")] }
+    assert t.git_hash() == "88b0bf158e11a81b06b122d57929d7becde9a404"
+}
+
+test "a copy is from its source when only files npx leaves out are missing" {
+    let listing = listing_of("100644 blob 5626abf0f72e58d7a153368ba57db4c673c0e171\tSKILL.md\n100644 blob 9e26dfeeb6e641a33dae4961196235bdb965b21b\tmetadata.json\n")
+    assert Tree { files: [put("SKILL.md", "one\n")] }.is_from(listing)
+    assert !(Tree { files: [put("SKILL.md", "two\n")] }.is_from(listing))
+    assert !(Tree { files: [put("SKILL.md", "one\n"), put("mine.md", "x")] }.is_from(listing))
+    assert !(Tree {}.is_from(listing))
+    assert listing_of("120000 blob 5626abf0f72e58d7a153368ba57db4c673c0e171\tlink\n").len() == 0
+}

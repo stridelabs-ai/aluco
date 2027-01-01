@@ -137,10 +137,13 @@ pub fn Place.child_env(p: aluco.Place, home: str) -> Vec<str> needs { std.sys.En
     let moved = p.sandbox || home != p.home
     let out: Vec<str> = []
     for (k, v) in std.sys.Env.vars() {
-        if k == "HOME" || k == "PATH" || k == "ALUCO_ROOT" { continue }
+        if k == "HOME" || k == "PATH" || k == "ALUCO_ROOT" || k == "GIT_TERMINAL_PROMPT" || k == "GIT_ASKPASS" { continue }
         if moved && is_home_mover(k) { continue }
         out.push("$k=$v")
     }
+    // Git asks for nothing here. A private repo it can't read is reported, not waited for.
+    out.push("GIT_TERMINAL_PROMPT=0")
+    out.push("GIT_ASKPASS=true")
     out.push("HOME=$home")
     out.push("PATH=${p.search_path()}")
     out

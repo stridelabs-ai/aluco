@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import shlex
+import shutil
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -38,6 +39,11 @@ def folder_hash(folder: Path) -> str:
         body = (folder / path).read_bytes().replace(b"\r\n", b"\n")
         h.update(path.encode() + b"\0" + str(len(body)).encode() + b"\0" + body)
     return h.hexdigest()
+
+
+def git(repo: Path, *args: str) -> str:
+    who = ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"]
+    return subprocess.run(["git", *who, "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
 @dataclass
@@ -93,18 +99,38 @@ class Home:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.symlink_to(to)
 
-    def npx_record(self, **sources: str) -> None:
-        """Writes npx skills' record for skills that exist, as `name=source`."""
+    def publish(self, source: str, name: str, left_out: dict[str, str] | None = None) -> tuple[str, str]:
+        """Puts a copy of a skill in a real Git repo that stands in for GitHub, with any files
+        npx doesn't install. Returns its address and the number Git gives the folder."""
+        repo = self.bait.parent / "github" / source
+        if not repo.exists():
+            repo.mkdir(parents=True)
+            git(repo, "init", "-q")
+            git(repo, "config", "uploadpack.allowAnySHA1InWant", "true")
+            git(repo, "config", "uploadpack.allowFilter", "true")
+        at = repo / "skills" / name
+        shutil.rmtree(at, ignore_errors=True)
+        shutil.copytree(self.path / ".agents/skills" / name, at)
+        for path, text in (left_out or {}).items():
+            (at / path).write_text(text)
+        git(repo, "add", "-A", "-f")
+        git(repo, "commit", "-q", "--allow-empty", "-m", "Publish")
+        return f"file://{repo}", git(repo, "rev-parse", f"HEAD:skills/{name}")
+
+    def npx_record(self, left_out: dict[str, str] | None = None, **sources: str) -> None:
+        """Writes npx skills' record for skills that exist, as `name=source`. `left_out` are files
+        the source has and npx didn't install."""
         skills = {}
         for name, source in sources.items():
             name = name.replace("_", "-")
             local = source.startswith("/")
+            url, number = (source, "") if local else self.publish(source, name, left_out)
             skills[name] = {
                 "source": source,
                 "sourceType": "local" if local else "github",
-                "sourceUrl": source if local else f"https://github.com/{source}.git",
+                "sourceUrl": url,
                 "skillPath": f"skills/{name}/SKILL.md",
-                "skillFolderHash": "" if local else folder_hash(self.path / ".agents/skills" / name),
+                "skillFolderHash": number,
                 "installedAt": "2026-12-06T10:00:00.000Z",
                 "updatedAt": "2026-12-06T10:00:00.000Z",
             }
@@ -132,7 +158,7 @@ class Home:
         cases = "\n".join(
             f'  *charliek/{repo}) printf "abc\\trefs/tags/v0.0.1\\nabc\\trefs/tags/v{v}\\n";;' for repo, v in newest.items()
         )
-        self.tool("git", f'for last; do :; done\ncase "$last" in\n{cases}\n  *) echo "fatal: repository not found" >&2; exit 128;;\nesac')
+        self.tool("git", f'case " $* " in *" ls-remote "*) ;; *) exec /usr/bin/git "$@";; esac\nfor last; do :; done\ncase "$last" in\n{cases}\n  *) echo "fatal: repository not found" >&2; exit 128;;\nesac')
 
     def npx(self, **status: str) -> None:
         """Stands in for `npx skills check`, as `name=status`."""

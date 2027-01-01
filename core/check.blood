@@ -20,6 +20,9 @@ pub struct NpxCheck {
     pub hash: str = ""
     pub update: bool = false
     pub trouble: str = ""
+    /// The files its source had, as `<Git's number> <path>`, when the installed copy doesn't
+    /// plainly match npx's record.
+    pub files: Vec<str> = []
 }
 
 /// What one CLI writes for one skill, so edits made since can be told apart.
@@ -84,6 +87,7 @@ pub fn check(p: aluco.Place, cfg: aluco.Config, s: aluco.Scan, now: i64) -> aluc
     if s.npx.len() > 0 {
         let (found, trouble) = npx_check(p, s.npx)
         out.npx = found
+        list_sources(p, s, was, mut out)
         out.npx_trouble = trouble
     }
     out
@@ -143,6 +147,51 @@ priv fn npx_check(p: aluco.Place, have: [aluco.NpxEntry]) -> (Vec<aluco.NpxCheck
         out.push(c)
     }
     (out, "")
+}
+
+/// Git's number for a folder or a commit, rather than npx's own.
+pub fn is_git_number(hash: str) -> bool { hash.len() == 40 }
+
+/// Asks each source what it had, for copies that don't match npx's record by themselves. Without
+/// this, a file that npx leaves out would look like an edit. One that can't be asked stays empty.
+priv fn list_sources(p: aluco.Place, s: aluco.Scan, was: aluco.Checked, mut out: aluco.Checked) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } {
+    let want: Vec<(str, str, u64)> = []
+    for i in 0..out.npx.len() {
+        let name = out.npx[i].name.clone()
+        let hash = out.npx[i].hash.clone()
+        if !is_git_number(hash) { continue }
+        for c in was.npx { if c.name == name && c.hash == hash { out.npx[i].files = c.files.clone() } }
+        if out.npx[i].files.len() > 0 { continue }
+        let .Some(at) = s.main_copy(p, name) else { continue }
+        let tree = Tree.read(s.copies[at].dir) catch { std.sys.IoError { .. } => continue }
+        if tree.git_hash() == hash { continue }
+        for n in s.npx { if n.name == name && n.url != "" { want.push((n.url.clone(), hash.clone(), i)) } }
+    }
+    if want.len() == 0 { return }
+    let repo = std.path.join(p.state, "sources-${token()}")
+    if p.run(p.home, "git", ["init", "-q", "--bare", repo.clone()], 10).ok {
+        for w in move want {
+            let (url, hash, i) = move w
+            if url.starts_with("-") { continue }
+            if !p.run(repo, "git", ["fetch", "-q", "--depth", "1", "--filter=blob:none", url, hash.clone()], 30).ok { continue }
+            out.npx[i].files = listing_of(p.run(repo, "git", ["ls-tree", "-r", hash], 10).out)
+        }
+    }
+    std.sys.Fs.remove_tree(repo) ?? ()
+}
+
+/// `git ls-tree -r` as `<number> <path>` lines, or nothing when it has links, whose files npx
+/// copies under names that Git doesn't list.
+pub fn listing_of(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.lines() {
+        let tab = line.find("\t") ?? line.len()
+        if tab == line.len() { continue }
+        let facts = line[0..tab].clone().split(" ")
+        if facts.len() != 3 || facts[1] != "blob" || facts[0] == "120000" { return [] }
+        out.push("${facts[2]} ${line[tab + 1..line.len()]}")
+    }
+    out
 }
 
 /// The JSON list at the end of output that starts with other words.

@@ -138,7 +138,7 @@ priv fn npx_facts(mut k: aluco.Skill, cfg: aluco.Config, checked: aluco.Checked,
         update = c.update
         if c.trouble != "" { k.freshness = .Failed; k.detail = "The check failed: ${c.trouble}"; return }
     }
-    if n.hash != "" && tree.files.len() > 0 && tree.npx_hash() != n.hash {
+    if is_edited(checked, n, tree) {
         k.freshness = .Edited
         k.detail = if update { "$KEPT_EDITS. ${n.source} has a newer copy too" } else { KEPT_EDITS.clone() }
     } else if update {
@@ -152,6 +152,16 @@ priv fn npx_facts(mut k: aluco.Skill, cfg: aluco.Config, checked: aluco.Checked,
         k.detail = if checked.npx_trouble != "" { "The check failed: ${checked.npx_trouble}" } else { "Not checked yet" }
         if checked.npx_trouble != "" { k.freshness = .Failed }
     }
+}
+
+/// Whether the files differ from what npx installed. Only says so when it's sure: a copy that
+/// doesn't match npx's record may just lack a file npx leaves out, until its source is asked.
+priv fn is_edited(checked: aluco.Checked, n: aluco.NpxEntry, tree: aluco.Tree) -> bool {
+    if n.hash == "" || tree.files.len() == 0 { return false }
+    if !is_git_number(n.hash) { return tree.npx_hash() != n.hash }
+    if tree.git_hash() == n.hash { return false }
+    for c in checked.npx { if c.name == n.name && c.hash == n.hash && c.files.len() > 0 { return !tree.is_from(c.files) } }
+    false
 }
 
 /// One skill in one agent, from what the agent finds and its own settings.

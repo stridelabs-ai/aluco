@@ -53,6 +53,7 @@ pub struct Broken {
 pub struct NpxEntry {
     pub name: str
     pub source: str
+    pub url: str
     pub kind: str
     pub hash: str
     pub installed_at: str
@@ -210,6 +211,7 @@ pub fn npx_entries(text: str) -> Vec<aluco.NpxEntry> fails { std.json.Bad } {
         out.push(NpxEntry {
             name: f.key_str()?
             source: f.value.opt_str("source")? ?? ""
+            url: f.value.opt_str("sourceUrl")? ?? ""
             kind: f.value.opt_str("sourceType")? ?? ""
             hash: f.value.opt_str("skillFolderHash")? ?? ""
             installed_at: f.value.opt_str("installedAt")? ?? ""
