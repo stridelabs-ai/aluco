@@ -124,6 +124,8 @@ pub struct Skill {
     pub detail: str = ""
     /// What an update runs, or nothing when Aluco can't update it.
     pub runs: str = ""
+    /// The same on two machines only when every file is.
+    pub print: str = ""
     pub cells: Vec<aluco.Cell> = []
 }
 
@@ -206,4 +208,8 @@ pub struct Status {
     pub skills: Vec<aluco.Skill> = []
     pub problems: Vec<aluco.Problem> = []
     pub installers: aluco.Installers = aluco.Installers {}
+    /// This is the last thing another machine said, because it can't be reached now.
+    pub kept: bool = false
+    /// Why it can't be reached.
+    pub trouble: str = ""
 }

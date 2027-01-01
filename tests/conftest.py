@@ -38,3 +38,14 @@ def home(tmp_path: Path):
     before = snapshot(bait)
     yield Home(path=path, bait=bait)
     assert snapshot(bait) == before, "something outside --root changed"
+
+
+@pytest.fixture
+def server(home, tmp_path):
+    from server import SSHD, Server
+
+    if not SSHD:
+        pytest.skip("needs sshd")
+    s = Server(tmp_path / "ssh", home)
+    yield s
+    s.close()

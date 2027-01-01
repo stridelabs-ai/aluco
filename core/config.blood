@@ -101,3 +101,45 @@ pub fn read_if_can(path: str) -> str needs { std.sys.Fs } {
 }
 
 priv const NOTHING: str = ""
+
+/// Writes `text` as your settings, once it's known to read back.
+priv fn save_config(p: aluco.Place, text: str) needs { std.sys.Fs } fails { aluco.ConfigError } {
+    let _ = Config.parse(text)?
+    try {
+        make_dirs(p.config)?
+        std.sys.Fs.write_atomic(config_path(p), text)?
+    } catch { std.sys.IoError { kind, .. } => fail ConfigError { message: "${p.short(config_path(p))} couldn't be written: ${kind.message()}" } }
+}
+
+/// Adds or removes `item` in one of your lists (`mine`, `ignore`, `differs`).
+pub fn config_list(p: aluco.Place, key: str, item: str, add: bool) needs { std.sys.Fs } fails { aluco.ConfigError } {
+    let text = read_or_empty(config_path(p)) catch { std.sys.IoError { kind, .. } => fail ConfigError { message: kind.message() } }
+    let doc = toml.parse(text) catch { e => fail ConfigError { message: toml_trouble(e) } }
+    let now = strs_at(doc, key)
+    if now.contains(item) == add { return }
+    if add { now.push(item.clone()) } else { now.retain { x => x != item } }
+    let parts: Vec<str> = []
+    for x in now { parts.push(toml.format_toml_string(x)) }
+    let out = toml.set_value(text, key, "[${std.text.join(parts, ", ")}]") catch { e => fail ConfigError { message: "$e" } }
+    save_config(p, out)?
+}
+
+pub fn add_machine(p: aluco.Place, name: str, ssh: str) needs { std.sys.Fs } fails { aluco.ConfigError } {
+    if Config.read(p)?.peer(name).is_some() { fail ConfigError { message: "There's already a machine called $name" } }
+    if name == "" || ssh == "" || ssh.starts_with("-") || name.contains("/") { fail ConfigError { message: "A machine needs a plain name" } }
+    let text = read_or_empty(config_path(p)) catch { std.sys.IoError { kind, .. } => fail ConfigError { message: kind.message() } }
+    let gap = if text == "" { "" } else if text.ends_with("\n") { "\n" } else { "\n\n" }
+    save_config(p, "$text$gap[[machine]]\nname = ${toml.format_toml_string(name)}\nssh = ${toml.format_toml_string(ssh)}\n")?
+}
+
+pub fn remove_machine(p: aluco.Place, name: str) needs { std.sys.Fs } fails { aluco.ConfigError } {
+    let cfg = Config.read(p)?
+    let text = read_or_empty(config_path(p)) catch { std.sys.IoError { kind, .. } => fail ConfigError { message: kind.message() } }
+    for i in 0..cfg.machines.len() {
+        if cfg.machines[i].name == name {
+            save_config(p, toml.delete_path(text, "machine[$i]") catch { e => fail ConfigError { message: "$e" } })?
+            return
+        }
+    }
+    fail ConfigError { message: "No machine is called $name" }
+}

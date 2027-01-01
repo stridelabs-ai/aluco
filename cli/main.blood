@@ -7,9 +7,11 @@ priv struct Everywhere {
     priv root: Option<str>,
     @cli.Command(help: "Print JSON")
     priv json: bool,
+    @cli.Command(short: "m", last_wins: true, value_name: "NAME", help: "Do it on another machine, one that aluco machines lists")
+    priv machine: Option<str>,
 }
 
-@derive(cli.Command, Copy)
+@derive(cli.Command)
 priv enum Verb {
     @cli.Command(help: "What each agent loads, and how each skill compares with where it came from")
     Status,
@@ -22,6 +24,24 @@ priv enum Verb {
     Updates {
         @cli.Command(long: "last", help: "Show the last check instead of checking now")
         last: bool,
+    },
+    @cli.Command(help: "Your other machines: list them, or add NAME [SSH], remove NAME, setup NAME")
+    Machines {
+        @cli.Command(positional: true, value_name: "WORDS", help: "add NAME [SSH], remove NAME or setup NAME. Nothing lists them")
+        words: Vec<str>,
+        @cli.Command(short: "y", help: "Don't ask before setting one up")
+        yes: bool,
+    },
+    @cli.Command(help: "What isn't the same on another machine, and what would make it match this one")
+    Compare {
+        @cli.Command(positional: true, value_name: "NAME", help: "The other machine")
+        name: str,
+        @cli.Command(help: "The other way round: what would make this machine match that one")
+        back: bool,
+        @cli.Command(value_name: "SKILL", help: "Mark a skill as different on purpose")
+        keep: Option<str>,
+        @cli.Command(value_name: "SKILL", help: "Take that mark off again")
+        unkeep: Option<str>,
     },
     @cli.Command(help: "Open the window")
     App,
@@ -65,8 +85,19 @@ priv fn run(a: Args) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.S
     let json = a.everywhere.json
     if a.verb is .App { open_window(p)?; return }
     let cfg = config(p)?
+    if a.everywhere.machine is .Some(name) { far(p, cfg, name, a)?; return }
     match a.verb {
         .App => {}
+        .Machines { words, yes } => machines(p, cfg, words, yes, json)?
+        .Compare { name, back, keep, unkeep } => {
+            let peer = the_peer(cfg, name)?
+            if keep is .Some(skill) { kept(try aluco.config_list(p, "differs", "$name/$skill", true))?; say_done(json, "$skill is marked as different on purpose"); return }
+            if unkeep is .Some(skill) { kept(try aluco.config_list(p, "differs", "$name/$skill", false))?; say_done(json, "$skill counts as a difference again"); return }
+            let here = aluco.build_status(p, cfg, aluco.Scan.read(p), aluco.Checked.read(p), now())
+            let there = far_status(p, peer, ["--json", "status"], 25)?
+            let found = if back { aluco.compare(there, here, cfg, name) } else { aluco.compare(here, there, cfg, name) }
+            say(if json { "${std.json.encode(found)}\n" } else { differences_text(found, name, back) })
+        }
         .Status => {
             let st = aluco.build_status(p, cfg, aluco.Scan.read(p), aluco.Checked.read(p), now())
             say(if json { "${std.json.encode(st)}\n" } else { status_text(st) })
@@ -86,6 +117,11 @@ priv fn run(a: Args) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.S
             say(if json { "${std.json.encode(st)}\n" } else { updates_text(st) })
         }
     }
+}
+
+/// Turns a settings edit that didn't work into something to tell the person.
+priv fn kept(r: std.Result<(), aluco.ConfigError>) fails { Stop } {
+    if r is .Err { error } { fail Stop { message: error.message.clone() } }
 }
 
 /// Starts the window on its own and comes straight back. The window asks the desktop for a title
