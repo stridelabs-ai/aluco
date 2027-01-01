@@ -50,7 +50,7 @@ def take(out: Path, width: int = 1180, height: int = 860) -> None:
                 w.click("gauntlet")
                 w.see("Back to all skills")
                 w.shot(out / "skill.png")
-                w.click("Machines 4")
+                w.click("Machines 3")
                 w.click("Compare", within="build-box")
                 w.see("What differs on build-box")
                 w.settle()

@@ -27,9 +27,12 @@ shows you every change it would make, and makes none until you run `aluco allow-
 3. **`aluco problems`**. Is each one real, and would you fix it that way?
 4. **Your own skills:** put `mine = ["your-github-name"]` in `~/.config/aluco/config.toml`, and they
    stop counting as third-party.
-5. **A change:** `aluco allow-changes`, then turn one skill off in one agent and start that agent.
+5. **Your skills on a machine that lacks them:** `aluco add OWNER/REPO` takes every skill in a
+   GitHub repo, and `aluco add --cli NAME` those that come with a CLI of yours. Both show what they'd
+   write first, and make every agent here find them.
+6. **A change:** `aluco allow-changes`, then turn one skill off in one agent and start that agent.
    Then `aluco undo`.
-6. **Another machine:** `aluco machines add NAME`, with the name you give `ssh`, then
+7. **Another machine:** `aluco machines add NAME`, with the name you give `ssh`, then
    `aluco machines setup NAME`.
 
 ## What to send back
