@@ -31,3 +31,14 @@ test "a marker names its CLI and version" {
     assert v == "0.1.2"
     assert read_marker("hello").is_none()
 }
+
+test "a newer marker also says what the files added up to" {
+    let n = "a".repeat(64)
+    let text = "managed by prox skill install (0.6.0)\nSKILL.md\nfiles sha256 ($n)\n"
+    let .Some((cli, v)) = read_marker(text) else { fail std.NotFound {} }
+    assert cli == "prox"
+    assert v == "0.6.0"
+    assert marker_hash(text) == n
+    assert marker_hash("managed by prox skill install (0.5.1)\n") == ""
+    assert marker_hash("files sha256 (abc)\n") == ""
+}

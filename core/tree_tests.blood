@@ -42,3 +42,8 @@ test "a copy is from its source when only files npx leaves out are missing" {
     assert !(Tree {}.is_from(listing))
     assert listing_of("120000 blob 5626abf0f72e58d7a153368ba57db4c673c0e171\tlink\n").len() == 0
 }
+
+test "the number a CLI keeps is the one its convention gives" {
+    let t = Tree { files: [put(".prox-managed", "managed by prox"), put("SKILL.md", "hello\n"), put("references/.DS_Store", "x"), put("references/a.md", "world\n")] }
+    assert(t.cli_hash("prox") == "fbd45a481ea0fd73ae4a10f6ad7ecec299c21f96c1cd2a0f27bdb5cf9bfaa297")
+}

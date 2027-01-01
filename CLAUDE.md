@@ -12,8 +12,13 @@ command and a desktop window, for Linux, written in [Blood](https://github.com/a
   - `scan.blood` reads, `check.blood` asks the network, `status.blood` and `problems.blood` work
     out what to say. `model.blood` is the JSON they say it in.
   - `jsonedit.blood` changes one value in a JSON file and leaves every other byte alone.
+  - `plan.blood` and `install.blood` work out a change, `apply.blood` makes it, and `history.blood`
+    keeps what's needed to undo it. `remote.blood` runs the same command on another machine.
 - `cli/` (package `aluco_cli`): the command. `show.blood` turns a status into text.
+- `window/` (package `aluco_window`): the window. `app.blood` is its state, and the rest draws.
 - `tests/`: the built program, run from Python against throwaway homes.
+- `install.sh`, `scripts/package/`: what people install, and how it's tried on clean systems. See
+  [RELEASING.md](RELEASING.md).
 
 ## Rules
 

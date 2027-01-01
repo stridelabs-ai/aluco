@@ -8,13 +8,14 @@ import os
 
 import pytest
 
-from home import cell, row, snapshot
+from home import AGENTS, cell, row, snapshot
 
 SETTINGS = {
     ".claude/settings.json": '{\n  // mine\n  "model": "opus",\n  "skillOverrides": {\n    "other": "user-invocable-only"\n  }\n}\n',
     ".codex/config.toml": '# mine\nmodel = "x"\n\n[tools]\nweb = true\n',
     ".gemini/config/skills.json": '{ "exclude": [ "other" ] }\n',
     ".grok/config.toml": '[skills]\ndisabled = [\n  "other", # why\n]\n',
+    ".craze/config.toml": 'theme = "dark" # mine\n\n[skills.overrides]\nother = "manual"\n',
 }
 
 
@@ -43,11 +44,11 @@ def go(home, *args):
 def test_off_in_every_agent_and_back(machine):
     before = skills_and_settings(machine)
     pre = machine.run("--json", "off", "deploy").json
-    assert [e["file"] for e in pre["edits"]] == ["~/.claude/settings.json", "~/.codex/config.toml", "~/.gemini/config/skills.json", "~/.grok/config.toml"]
+    assert [e["file"] for e in pre["edits"]] == ["~/.claude/settings.json", "~/.codex/config.toml", "~/.gemini/config/skills.json", "~/.grok/config.toml", "~/.craze/config.toml"]
     assert skills_and_settings(machine) == before, "a preview writes nothing"
     done = machine.run("--json", "off", "deploy", "--apply", pre["id"]).json
-    assert {r["what"] for r in done["results"]} == {"deploy, in Claude", "deploy, in Codex", "deploy, in agy", "deploy, in Grok"}
-    for a in ("claude", "codex", "agy", "grok"):
+    assert {r["what"] for r in done["results"]} == {"deploy, in Claude", "deploy, in Codex", "deploy, in agy", "deploy, in Grok", "deploy, in craze"}
+    for a in AGENTS:
         assert machine.start("deploy", a) == "off"
     for name in SETTINGS:
         assert (machine.path / name).stat().st_mode & 0o777 == 0o600
@@ -102,7 +103,19 @@ def test_a_settings_file_that_wasnt_there(home):
     assert not (home.path / ".gemini/config/skills.json").exists()
 
 
+def test_craze_has_a_switch_from_the_version_that_brought_it(home):
+    home.agents()
+    home.skill("deploy")
+    home.file(".craze/config.toml", 'theme = "dark" # mine\n')
+    go(home, "off", "deploy", "--agent", "craze")
+    assert home.read(".craze/config.toml") == 'theme = "dark" # mine\n\n[skills.overrides]\ndeploy = "off"\n'
+    assert home.start("deploy", "craze") == "off" and home.start("deploy", "grok") == "auto"
+    home.run("undo", "--yes")
+    assert home.read(".craze/config.toml") == 'theme = "dark" # mine\n'
+
+
 def test_what_cant_be_switched_is_left_out_with_why(machine):
+    machine.tool("craze", 'echo "craze 0.7.0"')
     pre = machine.run("--json", "change", "off:craze:deploy", "off:codex:nope", "on:codex:deploy", "off:codex:deploy").json
     why = {x["what"]: x["why"] for x in pre["left_out"]}
     assert "no switch" in why["deploy, in craze"]

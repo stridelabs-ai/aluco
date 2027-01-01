@@ -45,8 +45,8 @@ pub fn build_status(p: aluco.Place, cfg: aluco.Config, s: aluco.Scan, checked: a
             installed: r.program.is_some()
             version: r.version.clone()
             finds
-            settings: match r.agent.settings(p) { .Some(f) => p.short(f), .None => "" }
-            switchable: r.agent.settings(p).is_some() && r.trouble == ""
+            settings: match r.file { .Some(f) => p.short(f), .None => "" }
+            switchable: r.file.is_some() && r.trouble == ""
             trouble: r.trouble.clone()
         })
     }
@@ -84,7 +84,7 @@ priv fn skill_row(p: aluco.Place, cfg: aluco.Config, s: aluco.Scan, checked: alu
         k.freshness = .Elsewhere
         k.detail = "Omarchy keeps it up to date"
     } else if c.marker is .Some(m) {
-        cli_facts(mut k, checked, ins, m.0, m.1, tree)
+        cli_facts(mut k, checked, ins, m.0, m.1, c.wrote_hash, tree)
     } else {
         for n in s.npx { if n.name == name { npx_facts(mut k, cfg, checked, n, tree); return k } }
         k.detail = "No marker and no npx record, so nothing says where it came from"
@@ -94,12 +94,17 @@ priv fn skill_row(p: aluco.Place, cfg: aluco.Config, s: aluco.Scan, checked: alu
 
 priv const KEPT_EDITS: str = "Changed here since it was installed. An update would replace your edits"
 
-priv fn cli_facts(mut k: aluco.Skill, checked: aluco.Checked, ins: aluco.Installers, cli: str, wrote: str, tree: aluco.Tree) {
+priv fn cli_facts(mut k: aluco.Skill, checked: aluco.Checked, ins: aluco.Installers, cli: str, wrote: str, hash: str, tree: aluco.Tree) {
     k.installer = .Cli
     k.source = cli.clone()
     k.written_by = wrote.clone()
     k.runs = "$cli skill install"
-    if checked.print_of(cli, wrote, k.name) is .Some(print) && print != tree.fingerprint() {
+    // A newer CLI's marker says by itself what the files were. For others, Aluco had the CLI write
+    // its skills somewhere else and remembers them.
+    let edited = if hash != "" { tree.cli_hash(cli) != hash }
+        else if checked.print_of(cli, wrote, k.name) is .Some(print) { print != tree.fingerprint() }
+        else { false }
+    if edited {
         k.freshness = .Edited
         k.detail = KEPT_EDITS.clone()
         return
@@ -108,7 +113,10 @@ priv fn cli_facts(mut k: aluco.Skill, checked: aluco.Checked, ins: aluco.Install
         if t.name != cli { continue }
         k.freshness = t.state
         k.detail = t.detail.clone()
-        if t.version != "" && newer(t.version, wrote) {
+        let same = checked.print_of(cli, t.version, k.name) is .Some(print) && print == tree.fingerprint()
+        if t.version != "" && newer(t.version, wrote) && same {
+            if t.state is .BehindCli { k.freshness = .Current; k.detail = "$cli ${t.version} writes the same files" }
+        } else if t.version != "" && newer(t.version, wrote) {
             k.freshness = .BehindCli
             k.detail = "Written by $wrote, and $cli is now ${t.version}"
         } else if t.state is .BehindCli {
@@ -170,8 +178,8 @@ priv fn is_edited(checked: aluco.Checked, n: aluco.NpxEntry, tree: aluco.Tree) -
 
 /// One skill in one agent, from what the agent finds and its own settings.
 priv fn cell(p: aluco.Place, s: aluco.Scan, r: aluco.AgentRead, name: str) -> aluco.Cell {
-    let out = Cell { agent: r.agent.id(), switchable: r.agent.settings(p).is_some() && r.trouble == "" }
-    if r.agent is .Craze { out.note = "craze has no switch for one skill yet" }
+    let out = Cell { agent: r.agent.id(), switchable: r.file.is_some() && r.trouble == "" }
+    if r.file.is_none() { out.note = "${r.agent.label()} ${r.version} has no switch for one skill. A newer one does" }
     if r.trouble != "" { out.note = "Its settings file has a problem: ${r.trouble}" }
     let first = true
     for x in r.seen {
@@ -228,19 +236,26 @@ priv fn installers(p: aluco.Place, cfg: aluco.Config, s: aluco.Scan, checked: al
     out
 }
 
+priv fn print_of_folder(dir: str) -> str needs { std.sys.Fs } {
+    (Tree.read(dir) catch { std.sys.IoError { .. } => { return "" } }).fingerprint()
+}
+
 priv fn cli_tool(p: aluco.Place, cfg: aluco.Config, s: aluco.Scan, checked: aluco.Checked, name: str) -> aluco.CliTool needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     let t = CliTool { name: name.clone() }
-    for c in s.copies {
-        if c.marker is .Some(m) && m.0 == name && c.plugin == "" {
-            t.skills.push(std.path.file_name(c.dir) ?? c.dir.clone())
-            if t.written_by == "" || newer(t.written_by, m.1) { t.written_by = m.1.clone() }
-        }
-    }
     let asked = checked.cli(name)
     if p.which(name) is .Some(path) {
         t.path = p.short(path)
         t.version = p.version_of(path)
         if t.version == "" && asked is .Some(c) { t.version = c.version.clone() }
+    }
+    for c in s.copies {
+        if c.marker is .Some(m) && m.0 == name && c.plugin == "" {
+            let skill = std.path.file_name(c.dir) ?? c.dir.clone()
+            // A new version that writes the same files leaves nothing to update.
+            let wrote = if newer(t.version, m.1) && checked.print_of(name, t.version, skill) is .Some(print) && print_of_folder(c.dir) == print { t.version.clone() } else { m.1.clone() }
+            t.skills.push(skill)
+            if t.written_by == "" || newer(t.written_by, wrote) { t.written_by = wrote }
+        }
     }
     if asked is .Some(c) { t.newest = c.newest.clone() }
     if t.path == "" {

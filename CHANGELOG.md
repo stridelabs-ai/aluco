@@ -18,3 +18,8 @@
 - `install.sh` installs Aluco in your home folder without a password, updates it, goes back a version
   and removes it. Test builds come from CI and start out only reading, until `aluco allow-changes`.
 - Packages for Ubuntu and Arch, installed on clean systems by CI.
+- A release workflow: a version tag builds, tries and publishes Aluco, then tells the package repo.
+- Reads the fingerprint that newer CLIs keep beside their skills, so an edit shows even when Aluco
+  never saw the version that wrote it. A new CLI version with the same skill isn't an update.
+- Turns one skill off in craze too, from the craze version that has a switch for it, and reads that
+  version's own folder.

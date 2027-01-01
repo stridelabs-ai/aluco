@@ -1,0 +1,137 @@
+# A pushed tag `vX.Y.Z` builds Aluco, tries it on clean systems, publishes a GitHub release, and
+# tells charliek/apt-charliek to put the packages in the apt and pacman repos. See RELEASING.md.
+#
+# Nothing is public until every file is there: the release is made as a draft and published last.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # The tag names the version in the code, and that commit passed CI.
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      checks: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: The tag names the version in the code
+        run: |
+          grep -qx "pub const VERSION: str = \"${GITHUB_REF_NAME#v}\"" core/version.blood || {
+            echo "::error::core/version.blood doesn't say ${GITHUB_REF_NAME#v}. Run scripts/release/update-version.sh before tagging."; exit 1; }
+      - name: Wait for ci-success on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          while [ $SECONDS -lt 2700 ]; do
+            last=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=ci-success" --jq '.check_runs | sort_by(.started_at) | last | "\(.status // "missing") \(.conclusion // "")"')
+            echo "ci-success: $last"
+            case "$last" in
+              "completed success") exit 0 ;;
+              completed*) echo "::error::CI didn't pass on this commit, so it isn't released."; exit 1 ;;
+            esac
+            sleep 20
+          done
+          echo "::error::CI didn't finish on this commit. Push it to main and let CI pass before tagging."; exit 1
+
+  build:
+    needs: gate
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-24.04, arch: x86_64 }
+          - { os: ubuntu-24.04-arm, arch: aarch64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - run: scripts/setup/linux-packages.sh window
+      - run: scripts/setup/wgpu.sh
+      - run: scripts/setup/blood.sh && echo "$PWD/.tools/blood" >> "$GITHUB_PATH"
+      - run: scripts/setup/nfpm.sh
+      - run: scripts/package/stage.sh "$VERSION" build/stage
+      - run: scripts/package/archive.sh "$VERSION" build/stage dist
+      - run: scripts/package/try-install.sh dist "$VERSION" ubuntu:24.04
+      - run: scripts/package/packages.sh "$VERSION" build/stage dist
+      - run: scripts/package/try-package.sh dist ubuntu:24.04
+      - if: matrix.arch == 'x86_64'
+        run: scripts/package/try-package.sh dist archlinux:latest
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - run: python3 tools/release_files.py "$GITHUB_REF_NAME" dist
+      - name: Make the release as a draft, then publish it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$GITHUB_REF_NAME
+          if [ "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || echo none)" = false ]; then
+            echo "::error::$tag is public already, so its files stay as they are. Make a new version instead."; exit 1
+          fi
+          gh release delete "$tag" --yes 2>/dev/null || true
+          awk -v tag="$tag" '$1 == "##" && $2 == tag { on = 1; next } /^## / { if (on) exit } on' CHANGELOG.md > notes.md
+          [ -s notes.md ] || { echo "::error::CHANGELOG.md has no section for $tag."; exit 1; }
+          pre=(); case "$tag" in *-*) pre=(--prerelease) ;; esac
+          gh release create "$tag" --draft --verify-tag --title "$tag" --notes-file notes.md "${pre[@]}" dist/*
+          gh release edit "$tag" --draft=false
+
+  # The package repo can't see a draft, so this comes after publishing. A prerelease stays out.
+  packages:
+    needs: publish
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - id: guard
+        env:
+          CLIENT_ID: ${{ secrets.RELEASE_BOT_CLIENT_ID }}
+        run: |
+          if [ -n "$CLIENT_ID" ]; then echo "ready=true" >> "$GITHUB_OUTPUT"; else echo "::warning::RELEASE_BOT_CLIENT_ID isn't set, so the package repo picks this up on its own next run."; fi
+      - if: steps.guard.outputs.ready
+        id: bot
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.RELEASE_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_APP_KEY }}
+          owner: charliek
+          repositories: apt-charliek
+      - if: steps.guard.outputs.ready
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+        run: gh api repos/charliek/apt-charliek/dispatches -X POST -f event_type=publish -F "client_payload[package]=aluco" -F "client_payload[tag]=$GITHUB_REF_NAME"

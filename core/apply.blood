@@ -179,7 +179,7 @@ priv fn Desk.switched_back(d: aluco.Desk, path: str, text: str, steps: [str]) ->
     let did: Vec<str> = []
     for x in steps {
         let .Switch { agent, skill, on } = (Step.parse(x) catch { StepError { .. } => continue }) else { continue }
-        let .Some(file) = agent.settings(d.p) else { continue }
+        let file = agent.settings(d.p)
         if behind_link(file) != path { continue }
         for r in d.s.agents {
             if r.agent != agent { continue }
