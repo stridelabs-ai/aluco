@@ -34,12 +34,20 @@ theme = "dark"
 priv const AGY: str = "{\n  \"entries\": [], // none yet\n  \"exclude\": [\n    \"deploy\"\n  ]\n}\n"
 priv const CLAUDE: str = "{\n  \"model\": \"opus\",\n  \"skillOverrides\": { \"deploy\": \"off\" }\n}\n"
 
+priv const CRAZE: str = """
+theme = "dark" # mine
+
+[skills.overrides]
+deploy = "manual" # runs only when I type it
+"craze:craze" = "off"
+"""
+
 priv fn sample(a: Agent) -> str {
-    match a { .Claude => CLAUDE, .Codex => "$CODEX\n", .Agy => AGY, .Grok => "$GROK\n", .Craze => "" }
+    match a { .Claude => CLAUDE, .Codex => "$CODEX\n", .Agy => AGY, .Grok => "$GROK\n", .Craze => "$CRAZE\n" }
 }
 
 test "off and on again gives back the same bytes, in every agent that has a switch" {
-    for a in [Agent.Claude, Agent.Codex, Agent.Agy, Agent.Grok] {
+    for a in AGENTS {
         let text = sample(a)
         assert !off_in(a, text)?
         let off = a.switched(text, prox(), false)?
@@ -58,14 +66,14 @@ test "turning off adds lines and removes none" {
 }
 
 test "turning off twice changes nothing the second time" {
-    for a in [Agent.Claude, Agent.Codex, Agent.Agy, Agent.Grok] {
+    for a in AGENTS {
         let off = a.switched(sample(a), prox(), false)?
         assert a.switched(off, prox(), false)? == off
     }
 }
 
 test "a missing settings file becomes a small valid one" {
-    for a in [Agent.Claude, Agent.Codex, Agent.Agy, Agent.Grok] {
+    for a in AGENTS {
         let off = a.switched("", prox(), false)?
         assert off_in(a, off)?
     }
@@ -78,8 +86,29 @@ test "a Codex rule that names the file turns back on too, and the last rule wins
     assert !off_in(.Codex, two)?
 }
 
+test "craze's own rules: a full name beats a bare one, capitals don't matter, and other sources stay out" {
+    let t = "[skills.overrides]\nProx = \"off\"\n\"user:prox\" = \"auto\"\n\"project:prox\" = \"off\"\n"
+    assert Agent.Craze.switches(t)? == [("prox", Setting.On), ("prox", Setting.Off)]
+    let off = Agent.Craze.switched(t, prox(), false)?
+    assert off.contains("\"user:prox\" = \"off\"")
+    let on = Agent.Craze.switched(CRAZE, Target { name: "deploy", folder: "deploy", file: "" }, true)?
+    assert !on.contains("deploy")
+    assert on.contains("\"craze:craze\" = \"off\"")
+}
+
+test "craze reads other folders, and can switch, from the version that brought both" {
+    let p = Place.at("/h", true)
+    let old = AgentFacts { craze_version: "0.7.0" }
+    let new = AgentFacts { craze_version: "0.8.0" }
+    assert !Agent.Craze.has_switch(old)
+    assert Agent.Craze.has_switch(new)
+    assert Agent.Craze.roots(p, old)[0].dir == "/h/.claude/skills"
+    assert Agent.Craze.roots(p, new)[0].dir == "/h/.craze/skills"
+    assert Agent.Craze.roots(p, AgentFacts { craze_config: "[compat.claude]\nskills = false\n" }).len() == 0
+}
+
 test "broken settings are refused with a reason" {
-    for a in [Agent.Claude, Agent.Codex, Agent.Agy, Agent.Grok] {
+    for a in AGENTS {
         let r = try a.switched("{{{ = ", prox(), false)
         assert r.is_err()
     }

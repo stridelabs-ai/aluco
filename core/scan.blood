@@ -36,6 +36,8 @@ pub struct AgentRead {
     pub agent: aluco.Agent
     pub program: Option<str> = .None
     pub version: str = ""
+    /// The settings file with its switches. Nothing when this version of it has none.
+    pub file: Option<str> = .None
     /// In the order the agent reads them, duplicates included.
     pub seen: Vec<aluco.Seen> = []
     pub settings: str = ""
@@ -76,6 +78,7 @@ pub fn Scan.read(p: aluco.Place) -> aluco.Scan needs { std.sys.Fs, std.sys.Env, 
     let s = Scan {}
     let facts = AgentFacts {
         grok_config: read_if_can(std.path.join(p.grok, "config.toml"))
+        craze_config: read_if_can(std.path.join(p.craze, "config.toml"))
     }
     let craze = p.which("craze")
     if craze is .Some(at) { facts.craze_version = p.version_of(at) }
@@ -83,7 +86,10 @@ pub fn Scan.read(p: aluco.Place) -> aluco.Scan needs { std.sys.Fs, std.sys.Env, 
         let r = AgentRead { agent: a, program: if a is .Craze { craze.clone() } else { p.which(a.program()) } }
         if a is .Craze { r.version = facts.craze_version.clone() }
         for root in a.roots(p, facts) { s.read_root(a, mut r, root) }
-        if a.settings(p) is .Some(file) { read_settings(mut r, file) }
+        if a.has_switch(facts) {
+            r.file = .Some(a.settings(p))
+            read_settings(mut r, a.settings(p))
+        }
         s.agents.push(r)
     }
     s.read_plugins(p)
@@ -237,7 +243,7 @@ pub fn AgentRead.setting(r: aluco.AgentRead, seen: aluco.Seen, c: aluco.Copy1) -
         return out
     }
     for (n, s) in r.switches {
-        if n == seen.name || (!(r.agent is .Agy) && n == c.called(seen)) { return s }
+        if n == seen.name || (!(r.agent is .Agy) && n == c.called(seen)) || (r.agent is .Craze && n == c.called(seen).lower()) { return s }
     }
     .On
 }

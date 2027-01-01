@@ -31,7 +31,7 @@ pub fn find_problems(p: aluco.Place, cfg: aluco.Config, s: aluco.Scan, st: aluco
 priv fn unreadable(p: aluco.Place, s: aluco.Scan, mut out: Vec<aluco.Problem>) {
     for r in s.agents {
         if r.trouble == "" { continue }
-        let file = match r.agent.settings(p) { .Some(f) => p.short(f), .None => "" }
+        let file = p.short(r.agent.settings(p))
         out.push(Problem {
             id: "settings-${r.agent.id()}"
             title: "$file can't be read"

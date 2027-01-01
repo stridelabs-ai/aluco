@@ -45,8 +45,8 @@ pub fn build_status(p: aluco.Place, cfg: aluco.Config, s: aluco.Scan, checked: a
             installed: r.program.is_some()
             version: r.version.clone()
             finds
-            settings: match r.agent.settings(p) { .Some(f) => p.short(f), .None => "" }
-            switchable: r.agent.settings(p).is_some() && r.trouble == ""
+            settings: match r.file { .Some(f) => p.short(f), .None => "" }
+            switchable: r.file.is_some() && r.trouble == ""
             trouble: r.trouble.clone()
         })
     }
@@ -178,8 +178,8 @@ priv fn is_edited(checked: aluco.Checked, n: aluco.NpxEntry, tree: aluco.Tree) -
 
 /// One skill in one agent, from what the agent finds and its own settings.
 priv fn cell(p: aluco.Place, s: aluco.Scan, r: aluco.AgentRead, name: str) -> aluco.Cell {
-    let out = Cell { agent: r.agent.id(), switchable: r.agent.settings(p).is_some() && r.trouble == "" }
-    if r.agent is .Craze { out.note = "craze has no switch for one skill yet" }
+    let out = Cell { agent: r.agent.id(), switchable: r.file.is_some() && r.trouble == "" }
+    if r.file.is_none() { out.note = "${r.agent.label()} ${r.version} has no switch for one skill. A newer one does" }
     if r.trouble != "" { out.note = "Its settings file has a problem: ${r.trouble}" }
     let first = true
     for x in r.seen {

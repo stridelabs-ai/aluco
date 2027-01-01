@@ -190,7 +190,7 @@ priv fn Desk.plan_switches(d: aluco.Desk, steps: [aluco.Step], mut w: aluco.Work
             what.push(name)
         }
         if what.len() == 0 || text == before { continue }
-        let .Some(file) = r.agent.settings(d.p) else { continue }
+        let .Some(file) = r.file else { continue }
         let at = behind_link(file)
         w.touch(at, "")
         w.preview.edits.push(Edit { file: d.p.short(file), what, lines: file_change(file, before, text).lines })
@@ -203,7 +203,7 @@ pub fn Desk.target(d: aluco.Desk, r: aluco.AgentRead, skill: str) -> Option<aluc
     for x in r.seen {
         if x.name != skill || d.s.copies[x.copy].plugin != "" { continue }
         let c = d.s.copies[x.copy]
-        return .Some(Target { name: if r.agent is .Codex { c.called(x) } else { x.name.clone() }, folder: x.name.clone(), file: std.path.join(c.dir, "SKILL.md") })
+        return .Some(Target { name: if r.agent is .Codex || r.agent is .Craze { c.called(x) } else { x.name.clone() }, folder: x.name.clone(), file: std.path.join(c.dir, "SKILL.md") })
     }
     .None
 }

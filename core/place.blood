@@ -65,6 +65,7 @@ pub fn Place.find(root: Option<str>) -> aluco.Place needs { std.sys.Env, std.sys
     if std.sys.Env.var_non_empty("CLAUDE_CONFIG_DIR") is .Some(d) { p.claude = d.clone() }
     if std.sys.Env.var_non_empty("CODEX_HOME") is .Some(d) { p.codex = d.clone() }
     if std.sys.Env.var_non_empty("GROK_HOME") is .Some(d) { p.grok = d.clone() }
+    if std.sys.Env.var_non_empty("CRAZE_HOME") is .Some(d) && d.starts_with("/") { p.craze = d.clone() }
     if std.sys.Env.var_non_empty("XDG_STATE_HOME") is .Some(d) {
         p.state = std.path.join(d, "aluco")
         // npx skills keeps its record there too, when this is set.

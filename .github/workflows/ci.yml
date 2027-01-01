@@ -123,8 +123,26 @@ jobs:
           path: dist/test/
           retention-days: 30
 
+  # Does what the guide for test builds says, with the file people would download.
+  guide:
+    name: The test build's guide
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: scripts/package/try-guide.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ github.ref == 'refs/heads/main' && 'aluco-test' || 'aluco-pr' }}-x86_64
+
   ci-success:
-    needs: [command, arch, window, package]
+    needs: [command, arch, window, package, guide]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

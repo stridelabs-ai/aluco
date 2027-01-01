@@ -21,3 +21,5 @@
 - A release workflow: a version tag builds, tries and publishes Aluco, then tells the package repo.
 - Reads the fingerprint that newer CLIs keep beside their skills, so an edit shows even when Aluco
   never saw the version that wrote it. A new CLI version with the same skill isn't an update.
+- Turns one skill off in craze too, from the craze version that has a switch for it, and reads that
+  version's own folder.

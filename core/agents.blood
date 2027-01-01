@@ -30,14 +30,20 @@ pub struct Root {
     pub beyond_switch: bool = false
 }
 
-/// craze's own skill report and folders arrive with the release after this one. Until then it
-/// reads Claude's folder as well as the shared one.
-pub const CRAZE_OWN_FOLDERS_AFTER: str = "0.7.0"
+/// craze gets its own folder and a switch for each skill in the release after this one. Until then
+/// it reads Claude's folder as well as the shared one, and has no switch.
+pub const CRAZE_SWITCHES_AFTER: str = "0.7.0"
 
 /// What changes the folders an agent reads.
 pub struct AgentFacts {
     pub craze_version: str = ""
+    pub craze_config: str = ""
     pub grok_config: str = ""
+}
+
+/// Whether the agent, as it's installed here, can turn one skill off.
+pub fn Agent.has_switch(a: aluco.Agent, facts: aluco.AgentFacts) -> bool {
+    !(a is .Craze) || facts.craze_version == "" || newer(facts.craze_version, CRAZE_SWITCHES_AFTER)
 }
 
 /// The folders `a` reads for every project of this user, first one first.
@@ -58,20 +64,19 @@ pub fn Agent.roots(a: aluco.Agent, p: aluco.Place, facts: aluco.AgentFacts) -> V
         ]
         .Grok => {
             let roots: Vec<aluco.Root> = [Root { dir: std.path.join(p.grok, "skills") }, Root { dir: shared }]
-            if grok_reads(facts.grok_config, "claude") { roots.push(Root { dir: claude }) }
-            if grok_reads(facts.grok_config, "cursor") { roots.push(Root { dir: std.path.join(p.home, ".cursor/skills") }) }
+            if reads_skills_of(facts.grok_config, "claude") { roots.push(Root { dir: claude }) }
+            if reads_skills_of(facts.grok_config, "cursor") { roots.push(Root { dir: std.path.join(p.home, ".cursor/skills") }) }
             roots
         }
-        .Craze => if facts.craze_version == "" || newer(facts.craze_version, CRAZE_OWN_FOLDERS_AFTER) {
-            [Root { dir: shared }, Root { dir: std.path.join(p.craze, "skills") }]
-        } else {
-            [Root { dir: claude }, Root { dir: shared }]
-        }
+        .Craze => if !reads_skills_of(facts.craze_config, "claude") { [] }
+            else if a.has_switch(facts) { [Root { dir: std.path.join(p.craze, "skills") }, Root { dir: shared }] }
+            else { [Root { dir: claude }, Root { dir: shared }] }
     }
 }
 
-/// Grok reads another agent's skills unless `[compat.<vendor>] skills = false`.
-priv fn grok_reads(config: str, vendor: str) -> bool {
+/// Grok reads another agent's skills unless `[compat.<vendor>] skills = false`. In craze the same
+/// line, for Claude, turns off every folder.
+priv fn reads_skills_of(config: str, vendor: str) -> bool {
     let doc = toml.parse(config) catch { toml.Error { .. } => { return true } }
     let found = toml.Value.query(move doc, "compat.$vendor.skills") catch { toml.Error { .. } => { return true } }
     !(found is .Some(v) && v is .Bool(false))
@@ -81,14 +86,14 @@ priv fn grok_reads(config: str, vendor: str) -> bool {
 /// Codex looks for `agents/openai.yaml` beside it instead.
 pub fn Agent.reads_manual_mark(a: aluco.Agent) -> bool { !(a is .Codex) }
 
-/// The settings file that holds the agent's switches, or nothing when it has none.
-pub fn Agent.settings(a: aluco.Agent, p: aluco.Place) -> Option<str> {
+/// The settings file that holds the agent's switches.
+pub fn Agent.settings(a: aluco.Agent, p: aluco.Place) -> str {
     match a {
-        .Claude => .Some(std.path.join(p.claude, "settings.json"))
-        .Codex => .Some(std.path.join(p.codex, "config.toml"))
-        .Agy => .Some(std.path.join(p.gemini, "config/skills.json"))
-        .Grok => .Some(std.path.join(p.grok, "config.toml"))
-        .Craze => .None
+        .Claude => std.path.join(p.claude, "settings.json")
+        .Codex => std.path.join(p.codex, "config.toml")
+        .Agy => std.path.join(p.gemini, "config/skills.json")
+        .Grok => std.path.join(p.grok, "config.toml")
+        .Craze => std.path.join(p.craze, "config.toml")
     }
 }
 
@@ -134,7 +139,31 @@ pub fn Agent.switches(a: aluco.Agent, text: str) -> Vec<(str, aluco.Setting)> fa
                 for it in items { if it is .Str(s) { out.push((s.clone(), .Off)) } }
             }
         }
-        .Craze => {}
+        .Craze => {
+            // A line for `user:name` beats one for the bare name, so those come first.
+            let rows = craze_overrides(text)?
+            for full in [true, false] {
+                for (written, value) in rows {
+                    let key = written.trim().lower()
+                    if key.starts_with("user:") != full { continue }
+                    let name = if full { key[5..key.len()].clone() } else { key.clone() }
+                    // `project:` and a plugin's own names are about other skills.
+                    if name.contains(":") { continue }
+                    out.push((name, if value == "off" { .Off } else if value == "manual" { .Manual } else { .On }))
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The lines of craze's `[skills.overrides]`. craze compares the names in small letters.
+priv fn craze_overrides(text: str) -> Vec<(str, str)> fails { aluco.SettingsError } {
+    let doc = toml.parse(text) catch { e => fail SettingsError { message: toml_trouble(e) } }
+    let table = toml.Value.query(move doc, "skills.overrides") catch { e => fail SettingsError { message: toml_trouble(e) } }
+    let out: Vec<(str, str)> = []
+    if table is .Some(v) && v is .Table(rows) {
+        for e in rows { if e.value is .Str(s) { out.push((e.key.clone(), s.clone())) } }
     }
     out
 }
@@ -191,8 +220,26 @@ pub fn Agent.switched(a: aluco.Agent, text: str, t: aluco.Target, on: bool) -> s
         }
         .Codex => codex_switched(text, t, on)?
         .Grok => grok_switched(text, t.name, on)?
-        .Craze => fail SettingsError { message: "craze has no switch for one skill yet" }
+        .Craze => craze_switched(text, t.name, on)?
     }
+}
+
+priv fn craze_switched(text: str, name: str, on: bool) -> str fails { aluco.SettingsError } {
+    let out = text.clone()
+    let bare = name.lower()
+    let found = false
+    for (key, value) in craze_overrides(text)? {
+        let it = key.trim().lower()
+        if it != bare && it != "user:$bare" { continue }
+        found = true
+        if on && value != "auto" {
+            out = toml.delete_path(out, "skills.overrides.${toml.format_toml_string(key)}") catch { e => fail SettingsError { message: "$e" } }
+        } else if !on && value != "off" {
+            out = toml_set(out, "skills.overrides.${toml.format_toml_string(key)}", "\"off\"")?
+        }
+    }
+    if !found && !on { out = toml_set(out, "skills.overrides.${toml.format_toml_string(bare)}", "\"off\"")? }
+    toml_edited(out)?
 }
 
 priv fn codex_switched(text: str, t: aluco.Target, on: bool) -> str fails { aluco.SettingsError } {
