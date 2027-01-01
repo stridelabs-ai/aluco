@@ -109,7 +109,8 @@ pub fn Asking.listen(move a: aluco.Asking, until: u64) -> aluco.Heard needs { st
             if child.read_stdout_within(mut out, until - now)? == 0 { break }
         }
     } catch { std.sys.IoError { kind, .. } => if kind is .TimedOut || kind is .WouldBlock { late = true } }
-    try { while child.read_stderr_within(mut err, 20_000_000)? > 0 {} } catch { std.sys.IoError { .. } => {} }
+    // What's left unread here only makes the reason shorter.
+    while (child.read_stderr_within(mut err, 20_000_000) ?? 0) > 0 {}
     let said = std.text.from_utf8_lossy(err.view_of())
     if late {
         (move child).abort()
@@ -240,9 +241,15 @@ pub struct SetUpError { pub message: str }
 /// Runs one line there, with `input` on its standard input.
 priv fn Peer.shell(peer: aluco.Peer, p: aluco.Place, line: str, input: Option<Vec<u8>>) -> aluco.Heard needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let child = try { start_ssh(p, peer.ssh, "sh -c ${sh_quote(line)}")? } catch { std.sys.IoError { .. } => return Heard { reach: .Unreachable, detail: "ssh isn't on this machine" } }
-    if input is .Some(b) { child.write_all(b) catch { std.sys.IoError { .. } => {} } }
+    let line_broke = false
+    if input is .Some(b) {
+        let sent = try { child.write_all(b)?; true } catch { std.sys.IoError { .. } => false }
+        // The reason, if there is one, is in what it prints, so this only stops a silent success.
+        if !sent { line_broke = true }
+    }
     child.close_stdin()
     let h = (move Asking { peer: peer.clone(), child, out: std.bytes.Bytes.new(), err: std.bytes.Bytes.new() }).listen(std.sys.Clock.now() + 60 * SECOND)
+    if line_broke && h.ok { h.ok = false; h.detail = "the connection broke while copying" }
     if !h.ok && h.reach is .Connected && h.detail == "" { h.detail = "it stopped without saying why" }
     h
 }

@@ -125,3 +125,35 @@ def test_the_command_opens_it(busy, tmp_path):
     assert found
     subprocess.run(["kill", *found], check=True)
 
+
+@pytest.mark.ssh
+def test_other_machines(busy, server):
+    far = server.add("build-box")
+    far.skill("deploy")
+    bare = server.add("new-box", aluco=False)
+    busy.run("machines", "add", "build-box")
+    with Window(busy) as w:
+        w.click("Machines 2")
+        w.see("Connected")
+        w.click("Machine to add")
+        w.ask(do="type", text="new-box")
+        w.click("Add machine")
+        w.see("Needs setup")
+        w.click("Set it up")
+        w.see("Set up new-box?")
+        assert not (bare.path / ".local/bin/aluco").exists()
+        w.click("Copy it there")
+        w.wait_for(lambda: not w.find("Needs setup"), "new-box to connect")
+        w.click("Compare", within="build-box")
+        w.see("What differs on build-box")
+        w.wait_for(lambda: w.find("gauntlet"), "the differences")
+        w.click("Open", within="build-box")
+        w.see("Back to this machine")
+        w.see("Skills 1")
+        assert w.find("deploy") and not w.find("gauntlet")
+        server.stop(0)
+        w.click("Problems 0") if w.find("Problems 0") else w.click("Problems 1")
+        w.click("Check again")
+        w.see("Try again")
+        w.click("Back to this machine")
+        w.see("gauntlet")

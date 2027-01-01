@@ -8,6 +8,7 @@ namespace aluco_window
 priv struct Job {
     child: std.sys.IoChild
     goal: For
+    machine: str
     out: std.bytes.Bytes
 }
 
@@ -115,11 +116,12 @@ priv fn start_jobs(mut a: App, mut jobs: Vec<Job>, o: Options) needs { std.sys.P
         let cmd = std.sys.command(o.command)
         if o.root != "" { cmd.args.push("--root"); cmd.args.push(o.root.clone()) }
         cmd.args.push("--json")
+        if q.machine != "" { cmd.args.push("--machine"); cmd.args.push(q.machine.clone()) }
         for x in q.args { cmd.args.push(x.clone()) }
         try {
-            jobs.push(Job { child: std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?, goal: q.goal, out: std.bytes.Bytes.new() })
-            a.running.push(q.goal)
-        } catch { std.sys.IoError { kind, .. } => a.update(.Answer { goal: q.goal, text: "The aluco command couldn't start: ${kind.message()}", ok: false }) }
+            jobs.push(Job { child: std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?, goal: q.goal, machine: q.machine.clone(), out: std.bytes.Bytes.new() })
+            a.running.push(Running { goal: q.goal, machine: q.machine.clone() })
+        } catch { std.sys.IoError { kind, .. } => a.update(.Answer { goal: q.goal, machine: q.machine.clone(), text: "The aluco command couldn't start: ${kind.message()}", ok: false }) }
     }
 }
 
@@ -141,8 +143,9 @@ priv fn read_jobs(mut a: App, mut jobs: Vec<Job>) -> bool needs { std.sys.Proces
         any = true
         let text = std.text.from_utf8_lossy(j.out.view_of())
         let goal = j.goal
+        let machine = j.machine.clone()
         let ok = ((move j.child).wait() ?? std.sys.Exit.Unknown) is .Code { code: 0 }
-        a.update(.Answer { goal, text, ok })
+        a.update(.Answer { goal, machine, text, ok })
     }
     any
 }

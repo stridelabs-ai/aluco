@@ -9,12 +9,14 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         let pad = v.style(ui.Style { pad: ui.Insets { left: edge, top: 24.0, right: edge, bottom: 28.0 } })
         v.scroll("page", ui.Box { h: .Fill, gap: 20.0, style: pad }) { mut v =>
             if a.trouble != "" { trouble_line(a, mut v) }
+            if a.status is .Some(st) { if st.kept && !(a.page is .Machines) { kept_line(st, a.now, mut v) } }
             match a.page {
                 .Skills => skills_page(a, mut v)
                 .Skill => skill_page(a, mut v)
                 .Updates => updates_page(a, mut v)
                 .Problems => problems_page(a, mut v)
                 .Installers => installers_page(a, mut v)
+                .Machines => machines_page(a, mut v)
             }
         }
     }
@@ -28,13 +30,23 @@ priv fn trouble_line(a: App, mut v: ui.View<Msg>) {
     }
 }
 
+/// Says that what's on show is a memory, and how old.
+priv fn kept_line(st: aluco.Status, now: i64, mut v: ui.View<Msg>) {
+    let look = v.style(ui.Style { radius: 8.0, border_w: 1.0, border: .Some(rgb(AMBER)), bg: .Some(rgb(PANEL)), pad: ui.Insets.xy(14.0, 10.0) })
+    v.row("kept", ui.Box { style: look, gap: 12.0, align: .Center }) { mut v =>
+        para(mut v, "text", "${st.trouble}. This is what it had ${ago(now, st.read_at)}.", 13.0, INK)
+        small_button(mut v, "again", "Try again", .Plain, .Reload)
+    }
+}
+
 priv fn side(a: App, mut v: ui.View<Msg>) {
     let st = v.style(ui.Style { pad: ui.Insets.xy(12.0, 20.0) })
     v.col("side", ui.Box { w: .Fixed(if is_narrow(v) { 180.0 } else { 208.0 }), h: .Fill, gap: 24.0, style: st }) { mut v =>
         let inset = v.style(ui.Style { pad: ui.Insets.xy(10.0, 0.0) })
         v.col("showing", ui.Box { gap: 2.0, style: inset }) { mut v =>
             word(mut v, "label", "Showing", 12.0, ui.FACE_REGULAR, DIM)
-            word(mut v, "name", if a.sandbox != "" { "Test machine" } else { "This machine" }, 14.0, ui.FACE_SEMIBOLD, INK)
+            word(mut v, "name", if a.machine != "" { a.machine.clone() } else if a.sandbox != "" { "Test machine" } else { "This machine" }, 14.0, ui.FACE_SEMIBOLD, INK)
+            if a.machine != "" { small_button(mut v, "home", "Back to this machine", .Plain, .Switch { machine: "" }) }
             if a.sandbox != "" { para(mut v, "sandbox", a.sandbox, 11.0, AMBER) }
         }
         v.col("pages", ui.Box { gap: 2.0 }) { mut v =>
@@ -46,10 +58,11 @@ priv fn side(a: App, mut v: ui.View<Msg>) {
             place(mut v, "Updates", updates, a.page is .Updates, .Updates)
             place(mut v, "Problems", problems, a.page is .Problems, .Problems)
             place(mut v, "Installers", "", a.page is .Installers, .Installers)
+            place(mut v, "Machines", if a.machines_read { "${a.machines.len() + 1}" } else { "" }, a.page is .Machines, .Machines)
         }
         if a.status is .Some(st) {
             v.col("agents", ui.Box { gap: 8.0, style: inset }) { mut v =>
-                word(mut v, "title", "Agents on this machine", 12.0, ui.FACE_MEDIUM, INK)
+                word(mut v, "title", if a.machine == "" { "Agents on this machine" } else { "Agents there" }, 12.0, ui.FACE_MEDIUM, INK)
                 for i in 0..st.agents.len() {
                     let g = st.agents[i]
                     v.row_ix(i, ui.Box {}) { mut v =>

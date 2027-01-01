@@ -183,3 +183,9 @@ pub fn fresh_short(k: aluco.Skill) -> str {
 
 /// Whether the window is about half a common screen or less, where the sides give up some room.
 pub fn is_narrow(v: ui.View<Msg>) -> bool { v.vp().w < 1080.0 }
+
+/// A box to type in.
+pub fn text_field(mut v: ui.View<Msg>, key: str, label: str, value: str, width: f32, change: |move str| -> Msg) {
+    let st = v.style(ui.Style { radius: 6.0, border_w: 1.0, border: .Some(rgb(EDGE)), bg: .Some(rgb(PANEL)), color: .Some(rgb(if value == "" { DIM } else { INK })), font: ui.Font.sized(13.0, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 6.0) })
+    v.field(key, label, value, ui.FieldSpec { w: .Fixed(width), h: .Fixed(32.0), style: st }, change)
+}

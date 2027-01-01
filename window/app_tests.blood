@@ -33,7 +33,7 @@ test "a second check doesn't start while one runs" {
 
 test "a failed answer keeps the last good one and says why" {
     let a = sample()
-    a.update(.Answer { goal: .Status, text: std.json.encode(Said { error: "no such folder" }), ok: false })
+    a.update(.Answer { goal: .Status, machine: "", text: std.json.encode(Said { error: "no such folder" }), ok: false })
     assert a.trouble == "no such folder"
     assert a.status is .Some(_)
 }
@@ -44,4 +44,15 @@ test "times and days read like words" {
     assert ago(100_000, 100_000 - 3600) == "1 hour ago"
     assert day("2026-12-06T10:00:00Z") == "Dec 6"
     assert day("") == ""
+}
+
+test "an answer from the machine you left is dropped" {
+    let a = sample()
+    a.update(.Switch { machine: "build-box" })
+    assert a.status.is_none()
+    assert a.asks[0].machine == "build-box"
+    a.update(.Answer { goal: .Status, machine: "", text: std.json.encode(aluco.Status {}), ok: true })
+    assert a.status.is_none()
+    a.update(.Answer { goal: .Status, machine: "build-box", text: std.json.encode(aluco.Status {}), ok: true })
+    assert a.status is .Some(_)
 }
