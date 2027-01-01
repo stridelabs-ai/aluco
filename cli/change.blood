@@ -131,7 +131,7 @@ priv fn change_there(p: aluco.Place, m: aluco.Peer, w: Wish, json: bool) needs {
     told(done, m.name, json)?
 }
 
-priv const ONLY_READS: str = "Aluco only reads on that machine for now, so nothing was changed. To let it make changes, run there: aluco allow-changes"
+priv const ONLY_READS: str = "Aluco only reads for now, so nothing was changed. To let it make changes: aluco allow-changes, with -m NAME for another machine"
 
 /// Shows the preview and finds out whether to go on.
 priv fn ready(pre: aluco.Preview, doing: Doing, json: bool) -> bool needs { std.sys.Stdio } fails { Stop } {
