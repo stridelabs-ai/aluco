@@ -51,7 +51,7 @@ priv fn broken_links(p: aluco.Place, s: aluco.Scan, mut out: Vec<aluco.Problem>)
             title: "${b.name} is a link to nothing"
             detail: "${p.short(b.entry)} points to ${p.short(b.target)}, which isn't there."
             skills: [b.name.clone()]
-            remedy: Remedy { label: "Remove the link", args: ["unlink", p.short(b.entry)] }
+            remedy: Remedy { label: "Remove the link", steps: ["unlink:${p.short(b.entry)}"] }
         })
     }
 }
@@ -92,8 +92,8 @@ priv fn not_found(p: aluco.Place, s: aluco.Scan, st: aluco.Status, mut out: Vec<
         let only_claude = missing.len() == 1 && missing[0] == "Claude"
         let id = "missing-${std.text.join(missing, "-").lower()}"
         let what = if names.len() == 1 { names[0].clone() } else { "${names.len()} skills" }
-        let args: Vec<str> = ["share"]
-        for n in names { args.push(n.clone()) }
+        let steps: Vec<str> = []
+        for n in names { steps.push("share:$n") }
         out.push(Problem {
             id
             title: "$who can't find $what"
@@ -103,7 +103,7 @@ priv fn not_found(p: aluco.Place, s: aluco.Scan, st: aluco.Status, mut out: Vec<
                 "Moving ${if names.len() == 1 { "it" } else { "them" }} to ${p.short(std.path.join(p.agents, "skills"))}, with a link left for Claude, lets every agent see ${if names.len() == 1 { "it" } else { "them" }}."
             }
             skills: names.clone()
-            remedy: Remedy { label: if only_claude { "Preview the link" } else { "Preview the move" }, args }
+            remedy: Remedy { label: if only_claude { "Preview the link" } else { "Preview the move" }, steps }
         })
     }
     let _ = s.copies.len()
@@ -131,7 +131,7 @@ priv fn loaded_twice(p: aluco.Place, s: aluco.Scan, st: aluco.Status, mut out: V
                     "$label finds it in two folders and lists both."
                 }
                 skills: [k.name.clone()]
-                remedy: if link != "" { Remedy { label: "Remove the link", args: ["unlink", link] } } else { Remedy {} }
+                remedy: if link != "" { Remedy { label: "Remove the link", steps: ["unlink:$link"] } } else { Remedy {} }
             })
         }
     }

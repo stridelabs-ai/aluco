@@ -8,6 +8,11 @@ pub fn problems_page(a: App, mut v: ui.View<Msg>) {
     let .Some(st) = a.status else { return }
     let shown: u64 = 0
     for p in st.problems { if !p.ignored { shown += 1; problem_card(a, p, mut v) } }
+    let hidden = st.problems.len() - shown
+    if hidden > 0 {
+        small_button(mut v, "hidden", if a.shown_lines.contains("hidden") { "Hide the ones you ignored" } else if hidden == 1 { "Show the 1 you ignored" } else { "Show the $hidden you ignored" }, .Quiet, .Lines { id: "hidden" })
+        if a.shown_lines.contains("hidden") { for p in st.problems { if p.ignored { problem_card(a, p, mut v) } } }
+    }
     if shown == 0 { para(mut v, "none", "No problems found.", 13.0, DIM) }
 }
 
@@ -22,8 +27,14 @@ pub fn problem_card(a: App, p: aluco.Problem, mut v: ui.View<Msg>) {
                 if p.skills.len() > 1 { para(mut v, "skills", std.text.join(p.skills, ", "), 13.0, INK) }
             }
             v.row("buttons", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+                button(mut v, "ignore", if p.ignored { "Show it again" } else { "Ignore" }, .Quiet, .Ignore { id: p.id.clone(), undo: p.ignored })
                 if p.lines.len() > 0 { button(mut v, "lines", if open { "Hide the lines" } else { "Show the lines" }, .Plain, .Lines { id: p.id.clone() }) }
                 if p.remedy.content != "" { button(mut v, "copy", "Copy the file", .Plain, .Copy { text: p.remedy.content.clone() }) }
+                if p.remedy.steps.len() > 0 {
+                    let words: Vec<str> = ["change"]
+                    for x in p.remedy.steps { words.push(x.clone()) }
+                    button(mut v, "fix", p.remedy.label, .Plain, .Look { machine: a.machine.clone(), words })
+                }
             }
         }
         if p.remedy.file != "" { file_box(mut v, p.remedy.file, p.remedy.content) }

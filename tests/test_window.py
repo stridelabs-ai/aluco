@@ -71,6 +71,113 @@ def test_a_press_waits_and_writes_nothing(busy):
         w.wait_for(lambda: not w.find("1 change ready."), "the change to go")
 
 
+def press_cell(w, skill, agent):
+    """Presses a skill's cell in an agent's column."""
+    x = w.find(agent, within="Skill").x
+    n = next(n for n in w.nodes() if n.name in ("Auto", "Manual", "Off") and abs(n.x - x) < 40 and w.same_line(n, skill))
+    w.ask(do="click", x=n.x + 5, y=n.y + 5)
+
+
+def test_switching_off_and_undoing(busy):
+    claude, codex = busy.read(".claude/settings.json"), busy.read(".codex/config.toml")
+    with Window(busy) as w:
+        w.see("discovery")
+        press_cell(w, "discovery", "Claude")
+        press_cell(w, "discovery", "Codex")
+        w.click("Preview changes")
+        w.see("Turn off discovery")
+        w.see("~/.claude/settings.json")
+        assert busy.read(".claude/settings.json") == claude, "a preview writes nothing"
+        w.click("Cancel")
+        w.see("2 changes ready.")
+        w.click("Preview changes")
+        w.click("Go ahead")
+        w.see("Undo all")
+        assert busy.start("discovery", "claude") == "off" and busy.start("discovery", "codex") == "off"
+        w.click("Close")
+        w.see("Installed by")
+        w.wait_for(lambda: w.line("discovery")[1:3] == ["Off", "Off"], "the grid to catch up")
+        assert not w.find("2 changes ready.")
+        w.click("History")
+        w.click("Undo")
+        w.see("Undo: Turn off discovery")
+        w.click("Go ahead")
+        w.click("Close")
+        w.see("Undone")
+    assert (busy.read(".claude/settings.json"), busy.read(".codex/config.toml")) == (claude, codex)
+
+
+def test_updating_what_is_ticked(home):
+    home.agents()
+    for s in ("gauntlet", "shed", "mine"):
+        home.skill(s, body="old\n")
+    home.npx_record(gauntlet="charliek/agent-skills", shed="charliek/shed", mine="charliek/shed")
+    for s, repo in (("gauntlet", "agent-skills"), ("shed", "shed"), ("mine", "shed")):
+        home.release(f"charliek/{repo}", s, "new words\n")
+    home.npx(fails_for_real=("shed",), gauntlet="outdated", shed="outdated", mine="outdated")
+    home.run("updates")
+    with Window(home) as w:
+        w.click("Updates 3")
+        w.click("Include mine")
+        w.click("Review 2 updates")
+        w.see("Update 2 skills")
+        w.click("Read the changes")
+        w.see("+new words")
+        w.click("Go ahead")
+        w.see("1 of 2 done")
+        w.see("GitHub didn't answer")
+        assert "new" in home.read(".agents/skills/gauntlet/SKILL.md") and "old" in home.read(".agents/skills/shed/SKILL.md")
+        w.click("Undo")
+        w.click("Go ahead")
+        w.see("Done")
+        assert "old" in home.read(".agents/skills/gauntlet/SKILL.md")
+
+
+def test_fixing_and_ignoring_problems(home):
+    home.agents()
+    home.skill("old-helper", root=".claude/skills")
+    home.link(".claude/skills/gone", "/nowhere")
+    with Window(home) as w:
+        w.click("Problems 2")
+        w.click("Remove the link")
+        w.click("Go ahead")
+        w.click("Close")
+        w.see("Problems 1")
+        w.click("Ignore")
+        w.see("Problems 0")
+        w.click("Show the 1 you ignored")
+        w.click("Show it again")
+        w.see("Problems 1")
+        w.click("Preview the move")
+        w.click("Go ahead")
+        w.click("Close")
+        w.see("Problems 0")
+    assert home.start("old-helper", "codex") == "auto"
+
+
+def test_adding_to_an_empty_machine(home):
+    home.agents()
+    home.cli("prox", "0.6.0")
+    home.releases(prox="0.6.0")
+    home.npx()
+    home.skill("seed")
+    home.publish("charliek/agent-skills", "seed")
+    shutil.rmtree(home.path / ".agents")
+    shutil.rmtree(home.path / ".claude")
+    with Window(home) as w:
+        w.click("Choose what to add")
+        w.click("Add its skills", within="prox")
+        w.click("Go ahead")
+        w.click("Close")
+        w.click("owner/repo, then skill names")
+        w.ask(do="type", text="charliek/agent-skills seed")
+        w.click("Preview")
+        w.see("Add seed")
+        w.click("Go ahead")
+        w.click("Close")
+        w.see("Skills 2")
+
+
 def test_one_skills_page(busy):
     with Window(busy) as w:
         w.click("gauntlet")
@@ -130,6 +237,8 @@ def test_the_command_opens_it(busy, tmp_path):
 def test_other_machines(busy, server):
     far = server.add("build-box")
     far.skill("deploy")
+    busy.skill("deploy")
+    busy.run("off", "deploy", "--agent", "codex", "--yes")
     bare = server.add("new-box", aluco=False)
     busy.run("machines", "add", "build-box")
     with Window(busy) as w:
@@ -146,7 +255,13 @@ def test_other_machines(busy, server):
         w.wait_for(lambda: not w.find("Needs setup"), "new-box to connect")
         w.click("Compare", within="build-box")
         w.see("What differs on build-box")
-        w.wait_for(lambda: w.find("gauntlet"), "the differences")
+        w.click("Match deploy")
+        w.click("Preview 1 change")
+        w.see("Turn off deploy on build-box")
+        w.click("Go ahead")
+        w.click("Close")
+        w.wait_for(lambda: w.find("What differs on build-box") and not w.find("Match deploy"), "the difference to go")
+        assert far.start("deploy", "codex") == "off"
         w.click("Open", within="build-box")
         w.see("Back to this machine")
         w.see("Skills 1")

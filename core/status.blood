@@ -160,7 +160,11 @@ priv fn is_edited(checked: aluco.Checked, n: aluco.NpxEntry, tree: aluco.Tree) -
     if n.hash == "" || tree.files.len() == 0 { return false }
     if !is_git_number(n.hash) { return tree.npx_hash() != n.hash }
     if tree.git_hash() == n.hash { return false }
-    for c in checked.npx { if c.name == n.name && c.hash == n.hash && c.files.len() > 0 { return !tree.is_from(c.files) } }
+    for c in checked.npx {
+        if c.name != n.name || c.hash != n.hash { continue }
+        if c.clean != "" { return tree.fingerprint() != c.clean }
+        if c.files.len() > 0 { return !tree.is_from(c.files) }
+    }
     false
 }
 

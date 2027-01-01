@@ -2,7 +2,7 @@
 namespace aluco_window
 
 priv const MACHINE_SHARES: [ui.GridTrack; 6] = [.Fr { n: 1.3 }, .Fr { n: 2.2 }, .Fixed { pt: 84.0 }, .Fixed { pt: 84.0 }, .Fr { n: 1.0 }, .Fixed { pt: 176.0 }]
-priv const DIFFER_SHARES: [ui.GridTrack; 5] = [.Fr { n: 1.1 }, .Fr { n: 1.2 }, .Fr { n: 1.2 }, .Fr { n: 1.9 }, .Fixed { pt: 130.0 }]
+priv const DIFFER_SHARES: [ui.GridTrack; 6] = [.Fixed { pt: 36.0 }, .Fr { n: 1.1 }, .Fr { n: 1.2 }, .Fr { n: 1.2 }, .Fr { n: 1.9 }, .Fixed { pt: 130.0 }]
 
 pub fn machines_page(a: App, mut v: ui.View<Msg>) {
     heading(mut v, "Machines", "Aluco asks each machine over SSH. Open shows these same pages for that machine.") { mut v =>
@@ -80,27 +80,37 @@ priv fn confirm_setup(a: App, mut v: ui.View<Msg>) {
     }
 }
 
+priv fn tick_key(d: aluco.Difference) -> str { std.text.join(d.steps, " ") }
+
 priv fn differences(a: App, mut v: ui.View<Msg>) {
     let name = a.beside.clone()
     v.row("differs-head", ui.Box { gap: 24.0, justify: .SpaceBetween }) { mut v =>
         v.col("words", ui.Box { max_w: 640.0 }) { mut v =>
             section(mut v, "title", "What differs on $name", if a.round { "Neither machine wins by itself. This is what would make this machine match $name." } else { "Neither machine wins by itself. This is what would make $name match this machine." })
         }
-        small_button(mut v, "round", "Other way round", .Plain, .TurnRound)
+        v.row("actions", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+            button(mut v, "round", "Other way round", .Plain, .TurnRound)
+            let words: Vec<str> = ["change"]
+            if a.differences is .Some(found) { for d in found { if !d.on_purpose && d.steps.len() > 0 && a.ticked(tick_key(d), false) { for x in d.steps { words.push(x.clone()) } } } }
+            let n = words.len() - 1
+            if n > 0 { button(mut v, "preview", if n == 1 { "Preview 1 change" } else { "Preview $n changes" }, .Main, .Look { machine: if a.round { "" } else { name.clone() }, words }) }
+        }
     }
     let .Some(found) = a.differences else { para(mut v, "reading", "Reading both machines…", 13.0, DIM); return }
     if found.len() == 0 { para(mut v, "same", "Both have the same skills, set the same way.", 13.0, DIM); return }
     let frame = framed(mut v)
     v.col("differences", ui.Box { style: frame }) { mut v =>
-        header_row(mut v, if a.round { ["Skill", name.clone(), "This machine", "To match", ""] } else { ["Skill", "This machine", name.clone(), "To match", ""] }, DIFFER_SHARES)
+        header_row(mut v, if a.round { ["", "Skill", name.clone(), "This machine", "To match", ""] } else { ["", "Skill", "This machine", name.clone(), "To match", ""] }, DIFFER_SHARES)
         for i in 0..found.len() {
             let d = found[i]
             if i > 0 { rule(mut v, "line $i") }
             table_row(mut v, "$i ${d.skill}", DIFFER_SHARES) { mut v =>
+                let pad = v.style(ui.Style { pad: ui.Insets { left: 12.0, top: 9.0, right: 0.0, bottom: 0.0 } })
+                v.col("tick", ui.Box { style: pad }) { mut v => if d.steps.len() > 0 && !d.on_purpose { tick(mut v, "Match ${d.skill}", a.ticked(tick_key(d), false), .Toggle { step: tick_key(d) }) } }
                 cell_text(mut v, "skill", d.skill, ui.FACE_MEDIUM, if d.on_purpose { DIM } else { INK })
                 cell_text(mut v, "from", d.from, ui.FACE_REGULAR, DIM)
                 cell_text(mut v, "to", d.to, ui.FACE_REGULAR, DIM)
-                cell_text(mut v, "fix", if d.on_purpose { "Kept different on purpose" } else { d.fix.clone() }, ui.FACE_REGULAR, if d.args.len() > 0 && !d.on_purpose { INK } else { DIM })
+                cell_text(mut v, "fix", if d.on_purpose { "Kept different on purpose" } else { d.fix.clone() }, ui.FACE_REGULAR, if d.steps.len() > 0 && !d.on_purpose { INK } else { DIM })
                 let room = v.style(ui.Style { pad: ui.Insets.xy(10.0, 4.0) })
                 v.row("keep", ui.Box { justify: .End, style: room }) { mut v =>
                     small_button(mut v, "keep", if d.on_purpose { "Not on purpose" } else { "On purpose" }, .Quiet, .OnPurpose { skill: d.skill.clone(), keep: !d.on_purpose })

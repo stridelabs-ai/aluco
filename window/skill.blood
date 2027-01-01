@@ -10,7 +10,9 @@ pub fn skill_page(a: App, mut v: ui.View<Msg>) {
     for i in 0..st.skills.len() { if st.skills[i].name == a.skill { found = .Some(i) } }
     let .Some(at) = found else { para(mut v, "gone", "${a.skill} isn't on this machine any more.", 13.0, DIM); return }
     let k = st.skills[at]
-    heading(mut v, k.name, if k.description == "" { "It has no description, so agents can't tell when to use it." } else { k.description.clone() }) { mut v => let _ = v.scope_id() }
+    heading(mut v, k.name, if k.description == "" { "It has no description, so agents can't tell when to use it." } else { k.description.clone() }) { mut v =>
+        if can_update(k) { button(mut v, "update", "Update", .Plain, .Look { machine: a.machine.clone(), words: ["change", "update:${k.name}"] }) }
+    }
     facts(k, mut v)
     section(mut v, "agents-title", "In each agent", "Off is written to the agent's own settings. The skill's files stay where they are.")
     let frame = framed(mut v)

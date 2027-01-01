@@ -1,0 +1,205 @@
+/// Making a change that was worked out and agreed to, and taking one back.
+namespace aluco
+
+pub struct ApplyError { pub message: str }
+
+/// Does the work, saving everything it can touch first. A part that fails is put back as it was
+/// and says why, and the rest still happens.
+pub fn Work.apply(mut w: aluco.Work, p: aluco.Place, now: i64) -> aluco.Change needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } fails { aluco.ApplyError } {
+    let lock = try { make_dirs(p.state)?; std.sys.Fs.try_lock_path(std.path.join(p.state, "changes"))? } catch { std.sys.IoError { kind, .. } => fail ApplyError { message: "${p.short(p.state)} can't be written: ${kind.message()}" } }
+    let .Some(held) = move lock else { fail ApplyError { message: "Aluco is making another change on this machine. Try again when it's done" } }
+    defer (move held).release()
+    let agreed = w.preview.id.clone()
+    w.number()
+    if w.preview.id != agreed { fail ApplyError { message: CHANGED_SINCE.clone() } }
+    let c = try { w.start(p, now)? } catch { std.sys.IoError { kind, path } => fail ApplyError { message: "Nothing changed, because a copy of ${p.short(path)} couldn't be saved first: ${kind.message()}" } }
+    for a in w.actions { c.act(p, w, a) }
+    c.finish(p, w)
+    c
+}
+
+pub const CHANGED_SINCE: str = "Something changed on this machine since the preview, so nothing was done. Look at a new preview"
+
+priv fn Work.start(w: aluco.Work, p: aluco.Place, now: i64) -> aluco.Change needs { std.sys.Fs } fails { std.sys.IoError } {
+    let c = new_change(p, w.preview.title, now)?
+    c.steps = w.steps.clone()
+    for (path, of) in w.touched { c.keep(p, path, of)? }
+    for s in w.records { c.keep_record(p, s) }
+    c.save(p)?
+    c
+}
+
+priv fn Change.say(mut c: aluco.Change, what: str, ended: aluco.Ended, detail: str) {
+    c.results.push(Result { what: what.clone(), ended, detail: detail.clone() })
+}
+
+/// Puts back every path of one skill, or the one settings file. Says what went wrong if that
+/// fails too.
+priv fn Change.restore(c: aluco.Change, p: aluco.Place, of: str, path: str) -> str needs { std.sys.Fs, std.sys.Random } {
+    let trouble = ""
+    for k in c.kept {
+        if (of != "" && k.of != of) || (of == "" && k.path != path) { continue }
+        c.put_back(p, k) catch { std.sys.IoError { kind, path: at } => trouble = ". Putting ${p.short(at)} back failed too: ${kind.message()}. Its saved copy is in ${p.short(c.dir(p))}" }
+    }
+    trouble
+}
+
+priv fn Change.act(mut c: aluco.Change, p: aluco.Place, w: aluco.Work, a: aluco.Action) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } {
+    match a {
+        .Write { file, text } => {
+            let what: Vec<str> = []
+            for e in w.preview.edits { if p.long(e.file) == file || behind_link(p.long(e.file)) == file { what = e.what.clone() } }
+            if what.len() == 0 { what.push(p.short(file)) }
+            let why = try { write_through(file, text)?; "" } catch { std.sys.IoError { kind, .. } => kind.message() }
+            if why != "" { why.push(c.restore(p, "", file)) }
+            for x in what { c.say(x, if why == "" { .Done } else { .Failed }, why) }
+        }
+        .Link { at, to, of } => c.moved(p, of, try { std.sys.Fs.make_dir_all(std.path.parent(at) ?? "/")?; std.sys.Fs.symlink(to, at)?; "" } catch { std.sys.IoError { kind, .. } => "${p.short(at)}: ${kind.message()}" })
+        .Move { from, to, of } => c.moved(p, of, try { std.sys.Fs.make_dir_all(std.path.parent(to) ?? "/")?; std.sys.Fs.rename(from, to)?; "" } catch { std.sys.IoError { kind, .. } => "${p.short(from)}: ${kind.message()}" })
+        .Remove { path, of } => c.moved(p, of, try { std.sys.Fs.remove(path)?; "" } catch { std.sys.IoError { kind, .. } => "${p.short(path)}: ${kind.message()}" })
+        .PutBack { change, kept, of } => c.moved(p, of, try { change.put_back(p, kept)?; "" } catch { std.sys.IoError { kind, path } => "${p.short(path)}: ${kind.message()}" })
+        .Run { program, args, npx, expect } => {
+            let r = p.run(p.home, program, args, 180)
+            let teller = if npx { "GitHub" } else { std.path.file_name(program) ?? program.clone() }
+            let rows = if npx { npx_rows(r) ?? [] } else { [] }
+            for (skill, print) in expect {
+                let why = ""
+                for x in rows { if x.name == skill && x.status != "updated" && x.status != "up_to_date" { why = x.why() } }
+                let have = (Tree.read(std.path.join(p.agents, "skills/$skill")) catch { std.sys.IoError { .. } => Tree {} })
+                if why == "" && have.fingerprint() != print {
+                    why = if !r.ok { r.reason() } else { "What $teller has changed since the preview. Look at a new preview" }
+                }
+                if why == "" { c.say(skill, .Done, ""); continue }
+                c.say(skill, .Failed, "$why${c.restore(p, skill, "")}")
+            }
+        }
+    }
+}
+
+/// Notes how a link or a move went: one line for each skill, however many paths it took.
+priv fn Change.moved(mut c: aluco.Change, p: aluco.Place, of: str, why: str) needs { std.sys.Fs, std.sys.Random } {
+    for i in 0..c.results.len() {
+        if c.results[i].what != of { continue }
+        if why != "" && c.results[i].ended is .Done { c.results[i] = Result { what: of.clone(), ended: .Failed, detail: "$why${c.restore(p, of, "")}" } }
+        return
+    }
+    c.say(of, if why == "" { .Done } else { .Failed }, if why == "" { "" } else { "$why${c.restore(p, of, "")}" })
+}
+
+/// Notes what each path looks like now, and forgets the ones that stayed the same.
+priv fn Change.finish(mut c: aluco.Change, p: aluco.Place, w: aluco.Work) needs { std.sys.Fs } {
+    for i in 0..c.kept.len() { c.kept[i].after = c.kept[i].now(p) }
+    c.kept.retain { k => k.after != k.before }
+    if c.kept.len() == 0 { c.over = true }
+    c.undoes = w.undoes.clone()
+    c.note_fresh(p)
+    c.save(p) catch { std.sys.IoError { kind, .. } => c.say("History", .Failed, "This change couldn't be written down: ${kind.message()}") }
+}
+
+/// What npx just installed is the newest there is, so the last check counts it as current.
+priv fn Change.note_fresh(c: aluco.Change, p: aluco.Place) needs { std.sys.Fs } {
+    let checked = Checked.read(p)
+    let any = false
+    let entries = read_npx_lock(p.npx_lock) catch { LockError { .. } => return }
+    for k in c.kept {
+        if !(k.kind is .Record) || c.undoes != "" { continue }
+        for n in entries {
+            if n.name != k.of { continue }
+            checked.npx.retain { x => x.name != k.of }
+            let tree = Tree.read(std.path.join(p.agents, "skills/${n.name}")) catch { std.sys.IoError { .. } => Tree {} }
+            checked.npx.push(NpxCheck { name: n.name.clone(), hash: n.hash.clone(), clean: tree.fingerprint() })
+            any = true
+        }
+    }
+    if any { checked.save(p) ?? () }
+}
+
+/// Works out how to take a change back: all of it, or one skill's part.
+pub fn Desk.plan_undo(d: aluco.Desk, c: aluco.Change, only: str) -> aluco.Work needs { std.sys.Fs } {
+    let w = Work { undoes: c.id.clone(), undo_of: only.clone() }
+    w.preview.title = "Undo: ${c.title}"
+    if only != "" { w.preview.title = "Undo $only, from: ${c.title}" }
+    for k in c.kept {
+        if (only != "" && k.of != only) || (k.of != "" && c.undone.contains(k.of)) { continue }
+        let now = k.now(d.p)
+        if now == k.before { continue }
+        let changed = now != k.after
+        let name = d.p.short(k.path)
+        if k.kind is .File && k.of == "" {
+            let have = read_if_can(k.path)
+            let want = read_if_can(std.path.join(c.dir(d.p), k.saved))
+            if changed {
+                // Someone edited the file since, so only Aluco's own part of it goes back.
+                let (text, steps) = d.switched_back(k.path, have, c.steps)
+                if text == have { w.leave(name, "It changed since, and what Aluco set isn't in it any more"); continue }
+                want = text
+                for x in steps { w.steps.push(x.clone()) }
+                w.preview.notes.push("$name changed since, so only Aluco's own lines go back.")
+            }
+            w.touch(k.path, "")
+            w.preview.edits.push(Edit { file: name.clone(), what: [name], lines: file_change(k.path, have, want).lines })
+            w.actions.push(.Write { file: k.path.clone(), text: want })
+            continue
+        }
+        if k.kind is .File || (k.kind is .Absent && now.starts_with("file:")) {
+            // A settings file that wasn't there before.
+            if changed {
+                let have = read_if_can(k.path)
+                let (text, steps) = d.switched_back(k.path, have, c.steps)
+                if text == have { w.leave(name, "It changed since, and what Aluco set isn't in it any more"); continue }
+                for x in steps { w.steps.push(x.clone()) }
+                w.touch(k.path, "")
+                w.preview.edits.push(Edit { file: name.clone(), what: [name], lines: file_change(k.path, have, text).lines })
+                w.actions.push(.Write { file: k.path.clone(), text })
+                continue
+            }
+            w.preview.moves.push("Remove $name, which wasn't there before")
+        } else if k.kind is .Record { w.records.push(k.of.clone()) }
+        else {
+            if changed { w.preview.notes.push("$name changed since. What's there now is saved too, so this can be undone as well.") }
+            if k.kind is .Folder {
+                let old = Tree.read(std.path.join(c.dir(d.p), k.saved)) catch { std.sys.IoError { .. } => Tree {} }
+                let have = Tree.read(k.path) catch { std.sys.IoError { .. } => Tree {} }
+                w.preview.skills.push(Reading { skill: k.of.clone(), summary: "Back to how it was", files: have.changes(old) })
+            } else if k.kind is .Link { w.preview.moves.push("Put back the link $name, which leads to ${k.target}") }
+            else { w.preview.moves.push("Remove $name, which wasn't there before") }
+        }
+        if !(k.kind is .Record) { w.touch(k.path, k.of) }
+        w.actions.push(.PutBack { change: c.clone(), kept: k.clone(), of: if k.of == "" { name } else { k.of.clone() } })
+    }
+    w.preview.empty = w.actions.len() == 0
+    if w.preview.empty { w.preview.title = "Nothing left to undo" }
+    w.number()
+    w
+}
+
+/// `text` with the change's own switches turned the other way, and those steps.
+priv fn Desk.switched_back(d: aluco.Desk, path: str, text: str, steps: [str]) -> (str, Vec<str>) needs { std.sys.Fs } {
+    let out = text.clone()
+    let did: Vec<str> = []
+    for x in steps {
+        let .Switch { agent, skill, on } = (Step.parse(x) catch { StepError { .. } => continue }) else { continue }
+        let .Some(file) = agent.settings(d.p) else { continue }
+        if behind_link(file) != path { continue }
+        for r in d.s.agents {
+            if r.agent != agent { continue }
+            let t = d.target(r, skill) ?? Target { name: skill.clone(), folder: skill.clone(), file: "" }
+            let next = agent.switched(out, t, !on) catch { SettingsError { .. } => continue }
+            if next != out { out = next; did.push((Step.Switch { agent, skill: skill.clone(), on: !on }).text()) }
+        }
+    }
+    (out, did)
+}
+
+/// Marks the older change as taken back, once its undo has worked.
+pub fn note_undone(p: aluco.Place, was: aluco.Change, only: str, undo: aluco.Change) needs { std.sys.Fs } {
+    let c = was.clone()
+    for r in undo.results { if r.ended is .Failed { return } }
+    if only == "" { c.over = true } else {
+        c.undone.push(only.clone())
+        let left = false
+        for k in c.kept { if !c.undone.contains(k.of) { left = true } }
+        if !left { c.over = true }
+    }
+    c.save(p) ?? ()
+}

@@ -11,6 +11,15 @@ priv struct Everywhere {
     priv machine: Option<str>,
 }
 
+/// How a change goes ahead. Without any of these, it's shown and you're asked.
+@derive(cli.Command)
+pub struct Doing {
+    @cli.Command(short: "y", help: "Go ahead without asking")
+    yes: bool,
+    @cli.Command(last_wins: true, value_name: "NUMBER", help: "Go ahead only if the preview would still have this number")
+    apply: Option<str>,
+}
+
 @derive(cli.Command)
 priv enum Verb {
     @cli.Command(help: "What each agent loads, and how each skill compares with where it came from")
@@ -24,6 +33,71 @@ priv enum Verb {
     Updates {
         @cli.Command(long: "last", help: "Show the last check instead of checking now")
         last: bool,
+    },
+    @cli.Command(help: "Turn skills off in an agent's own settings. Their files stay")
+    Off {
+        @cli.Command(positional: true, value_name: "SKILL", help: "The skills to turn off")
+        skills: Vec<str>,
+        @cli.Command(short: "a", value_name: "AGENT", help: "claude, codex, agy or grok. Without it, every agent that has them on")
+        agent: Vec<str>,
+        doing: Doing,
+    },
+    @cli.Command(help: "Turn skills back on")
+    On {
+        @cli.Command(positional: true, value_name: "SKILL", help: "The skills to turn on")
+        skills: Vec<str>,
+        @cli.Command(short: "a", value_name: "AGENT", help: "claude, codex, agy or grok. Without it, every agent that has them off")
+        agent: Vec<str>,
+        doing: Doing,
+    },
+    @cli.Command(help: "Update skills through whatever installed them")
+    Update {
+        @cli.Command(positional: true, value_name: "SKILL", help: "The skills to update")
+        skills: Vec<str>,
+        @cli.Command(help: "Every skill that the last check found behind")
+        all: bool,
+        doing: Doing,
+    },
+    @cli.Command(help: "Add skills from a GitHub repo through npx skills, or the ones a CLI brings")
+    Add {
+        @cli.Command(positional: true, value_name: "WORDS", help: "OWNER/REPO, then the skills you want from it. Without any, all of them")
+        words: Vec<str>,
+        @cli.Command(value_name: "NAME", help: "Add the skills that this CLI installs")
+        cli: Vec<str>,
+        doing: Doing,
+    },
+    @cli.Command(help: "Move skills to the folder every agent reads, with a link for Claude")
+    Share {
+        @cli.Command(positional: true, value_name: "SKILL", help: "The skills to share")
+        skills: Vec<str>,
+        doing: Doing,
+    },
+    @cli.Command(help: "Remove a link to a skill. The skill stays")
+    Unlink {
+        @cli.Command(positional: true, value_name: "PATH", help: "The link, as aluco problems names it")
+        path: str,
+        doing: Doing,
+    },
+    @cli.Command(help: "Take back a change: the last one, or the one with this number")
+    Undo {
+        @cli.Command(positional: true, value_name: "NUMBER", help: "The change, as aluco history lists it, and one skill in it if you like")
+        words: Vec<str>,
+        doing: Doing,
+    },
+    @cli.Command(help: "The changes Aluco made here in the last 30 days")
+    History,
+    @cli.Command(help: "Stop showing one problem")
+    Ignore {
+        @cli.Command(positional: true, value_name: "ID", help: "The problem, as aluco problems names it")
+        id: str,
+        @cli.Command(help: "Show it again")
+        undo: bool,
+    },
+    @cli.Command(help: "Several changes at once, each in its short form, such as off:codex:deploy")
+    Change {
+        @cli.Command(positional: true, value_name: "STEP", help: "off:AGENT:SKILL, on:AGENT:SKILL, update:SKILL, add:SKILL:OWNER/REPO, cli:NAME, share:SKILL or unlink:PATH")
+        steps: Vec<str>,
+        doing: Doing,
     },
     @cli.Command(help: "Your other machines: list them, or add NAME [SSH], remove NAME, setup NAME")
     Machines {
@@ -85,9 +159,15 @@ priv fn run(a: Args) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.S
     let json = a.everywhere.json
     if a.verb is .App { open_window(p)?; return }
     let cfg = config(p)?
-    if a.everywhere.machine is .Some(name) { far(p, cfg, name, a)?; return }
+    let peer: Option<aluco.Peer> = match a.everywhere.machine { .Some(name) => .Some(the_peer(cfg, name)?), .None => .None }
+    if change(p, cfg, peer, a)? { return }
+    if peer is .Some(m) { far(p, m, a)?; return }
     match a.verb {
-        .App => {}
+        .Ignore { id, undo } => {
+            kept(try aluco.config_list(p, "ignore", id, !undo))?
+            say_done(json, if undo { "$id is shown again" } else { "$id is hidden. Show it again with: aluco ignore $id --undo" })
+        }
+        .History => { let all = aluco.read_changes(p); say(if json { "${std.json.encode(all)}\n" } else { history_text(all, now()) }) }
         .Machines { words, yes } => machines(p, cfg, words, yes, json)?
         .Compare { name, back, keep, unkeep } => {
             let peer = the_peer(cfg, name)?
@@ -116,6 +196,7 @@ priv fn run(a: Args) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.S
             let st = aluco.build_status(p, cfg, scan, checked, now())
             say(if json { "${std.json.encode(st)}\n" } else { updates_text(st) })
         }
+        _ => {}
     }
 }
 
@@ -175,6 +256,7 @@ priv fn answer() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys
         }
     }
     try { run(args)? } catch { Stop { message, code } => {
+        if message == "" { return code }
         // A program reading the JSON hears about it there; a person, on the error stream.
         if args.everywhere.json { say("${std.json.encode(Trouble { error: message.clone() })}\n") } else { std.sys.Stdio.eprintln(message) }
         return code

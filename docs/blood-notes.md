@@ -61,3 +61,4 @@ Bad, or surprising:
 - **Screen readers aren't connected on Linux yet**, although the tree for them is built.
 - **The graphics driver writes a cache in the home folder.** With `--root`, that goes in the
   throwaway home too.
+- `~/.local/blood/share/skill/std.sig` holds the exact std signatures of the installed release. The source checkout is newer than the release.

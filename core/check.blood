@@ -20,8 +20,9 @@ pub struct NpxCheck {
     pub hash: str = ""
     pub update: bool = false
     pub trouble: str = ""
-    /// The files its source had, as `<Git's number> <path>`, when the installed copy doesn't
-    /// plainly match npx's record.
+    /// The fingerprint of the installed copy when it was known to be as its source had it.
+    pub clean: str = ""
+    /// The files its source had, as `<Git's number> <path>`, when the copy wasn't that.
     pub files: Vec<str> = []
 }
 
@@ -155,26 +156,27 @@ pub fn is_git_number(hash: str) -> bool { hash.len() == 40 }
 /// Asks each source what it had, for copies that don't match npx's record by themselves. Without
 /// this, a file that npx leaves out would look like an edit. One that can't be asked stays empty.
 priv fn list_sources(p: aluco.Place, s: aluco.Scan, was: aluco.Checked, mut out: aluco.Checked) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } {
-    let want: Vec<(str, str, u64)> = []
+    let want: Vec<(str, str, u64, aluco.Tree)> = []
     for i in 0..out.npx.len() {
         let name = out.npx[i].name.clone()
         let hash = out.npx[i].hash.clone()
         if !is_git_number(hash) { continue }
-        for c in was.npx { if c.name == name && c.hash == hash { out.npx[i].files = c.files.clone() } }
-        if out.npx[i].files.len() > 0 { continue }
+        for c in was.npx { if c.name == name && c.hash == hash { out.npx[i].files = c.files.clone(); out.npx[i].clean = c.clean.clone() } }
+        if out.npx[i].files.len() > 0 || out.npx[i].clean != "" { continue }
         let .Some(at) = s.main_copy(p, name) else { continue }
         let tree = Tree.read(s.copies[at].dir) catch { std.sys.IoError { .. } => continue }
-        if tree.git_hash() == hash { continue }
-        for n in s.npx { if n.name == name && n.url != "" { want.push((n.url.clone(), hash.clone(), i)) } }
+        if tree.git_hash() == hash { out.npx[i].clean = tree.fingerprint(); continue }
+        for n in s.npx { if n.name == name && n.url != "" { want.push((n.url.clone(), hash.clone(), i, tree)); break } }
     }
     if want.len() == 0 { return }
     let repo = std.path.join(p.state, "sources-${token()}")
     if p.run(p.home, "git", ["init", "-q", "--bare", repo.clone()], 10).ok {
         for w in move want {
-            let (url, hash, i) = move w
+            let (url, hash, i, tree) = move w
             if url.starts_with("-") { continue }
             if !p.run(repo, "git", ["fetch", "-q", "--depth", "1", "--filter=blob:none", url, hash.clone()], 30).ok { continue }
-            out.npx[i].files = listing_of(p.run(repo, "git", ["ls-tree", "-r", hash], 10).out)
+            let files = listing_of(p.run(repo, "git", ["ls-tree", "-r", hash], 10).out)
+            if files.len() > 0 && tree.is_from(files) { out.npx[i].clean = tree.fingerprint() } else { out.npx[i].files = files }
         }
     }
     std.sys.Fs.remove_tree(repo) ?? ()

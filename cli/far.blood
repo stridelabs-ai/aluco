@@ -38,8 +38,7 @@ priv fn far_trouble(peer: aluco.Peer, h: aluco.Heard) -> str {
 }
 
 /// Runs this same command on another machine and passes its answer on.
-priv fn far(p: aluco.Place, cfg: aluco.Config, name: str, a: Args) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Stop } {
-    let peer = the_peer(cfg, name)?
+priv fn far(p: aluco.Place, peer: aluco.Peer, a: Args) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Stop } {
     let json = a.everywhere.json
     match a.verb {
         .Status => {
@@ -54,8 +53,26 @@ priv fn far(p: aluco.Place, cfg: aluco.Config, name: str, a: Args) needs { std.s
             let st = if last { far_status(p, peer, ["--json", "status"], 25)? } else { far_status(p, peer, ["--json", "updates"], aluco.WORK_SECONDS)? }
             say(if json { "${std.json.encode(st)}\n" } else { "${kept_line(st)}${updates_text(st)}" })
         }
-        .App | .Machines { .. } | .Compare { .. } => fail Stop { message: "That runs on this machine only, so leave out --machine", code: 2 }
+        .History => {
+            let text = far_answer(p, peer, ["--json", "history"], 25)?
+            let all = std.json.decode<Vec<aluco.Change>>(text) catch { std.json.Bad { .. } => fail Stop { message: "${peer.name} gave an answer this aluco can't read" } }
+            say(if json { "${std.json.encode(all)}\n" } else { history_text(all, now()) })
+        }
+        .Ignore { id, undo } => {
+            let args: Vec<str> = ["--json", "ignore", id.clone()]
+            if undo { args.push("--undo") }
+            let _ = far_answer(p, peer, args, 25)?
+            say_done(json, if undo { "$id is shown again" } else { "$id is hidden on ${peer.name}" })
+        }
+        _ => fail Stop { message: "That runs on this machine only, so leave out --machine", code: 2 }
     }
+}
+
+/// What the far command printed, once it's known to have worked.
+pub fn far_answer(p: aluco.Place, peer: aluco.Peer, args: [str], seconds: u64) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { Stop } {
+    let h = peer.run(p, args, seconds)
+    if h.ok { return h.out.clone() }
+    fail Stop { message: if h.reach is .Connected { far_trouble(peer, h) } else { h.detail.clone() } }
 }
 
 priv fn kept_line(st: aluco.Status) -> str {
@@ -127,7 +144,7 @@ pub fn differences_text(found: [aluco.Difference], name: str, back: bool) -> str
     if found.len() == 0 { return "$name has the same skills, set the same way.\n" }
     let rows: Vec<Vec<str>> = [if back { ["SKILL", name.upper(), "HERE", "TO MATCH"] } else { ["SKILL", "HERE", name.upper(), "TO MATCH"] }]
     for d in found {
-        rows.push([d.skill.clone(), d.from.clone(), d.to.clone(), if d.on_purpose { "Different on purpose" } else if d.args.len() > 0 { "aluco ${if back { "" } else { "-m $name " }}${std.text.join(d.args, " ")}" } else { d.fix.clone() }])
+        rows.push([d.skill.clone(), d.from.clone(), d.to.clone(), if d.on_purpose { "Different on purpose" } else if d.steps.len() > 0 { aluco.typed(d.steps).replace("aluco ", if back { "aluco " } else { "aluco -m $name " }) } else { d.fix.clone() }])
     }
     columns(rows)
 }

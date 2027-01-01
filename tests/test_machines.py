@@ -116,15 +116,15 @@ def test_what_differs_and_what_would_match_it(home, server):
     home.file(".codex/config.toml", '[[skills.config]]\nname = "switched"\nenabled = false\n')
     home.run("machines", "add", "build-box")
     found = {d["skill"]: d for d in home.run("--json", "compare", "build-box").json}
-    assert found["gauntlet"]["args"] == ["update", "gauntlet"]
-    assert found["only-here"]["args"] == ["add", "charliek/agent-skills", "only-here"]
-    assert found["switched"]["args"] == ["off", "switched", "--agent", "codex"]
-    assert found["prox"]["args"] == [] and "prox isn't on that machine" in found["prox"]["fix"]
-    assert found["notes"]["args"] == [] and "can't copy it" in found["notes"]["fix"]
-    assert found["only-there"]["args"] == []
+    assert found["gauntlet"]["steps"] == ["update:gauntlet"]
+    assert found["only-here"]["steps"] == ["add:only-here:charliek/agent-skills"]
+    assert found["switched"]["steps"] == ["off:codex:switched"]
+    assert found["prox"]["steps"] == [] and "prox isn't on that machine" in found["prox"]["fix"]
+    assert found["notes"]["steps"] == [] and "can't copy it" in found["notes"]["fix"]
+    assert found["only-there"]["steps"] == []
     assert "same" not in found
     back = {d["skill"]: d for d in home.run("--json", "compare", "build-box", "--back").json}
-    assert back["switched"]["args"] == ["on", "switched", "--agent", "codex"]
+    assert back["switched"]["steps"] == ["on:codex:switched"]
     home.run("compare", "build-box", "--keep", "switched")
     assert rows(home)["build-box"]["differs"] == len(found) - 1
 

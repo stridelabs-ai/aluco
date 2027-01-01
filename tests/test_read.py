@@ -85,7 +85,7 @@ def test_a_skill_only_claude_can_find(home):
     home.skill("old-helper", root=".claude/skills")
     p = problem(home.status(), "missing-")
     assert p["title"] == "Codex, agy and craze can't find old-helper"
-    assert p["remedy"]["args"] == ["share", "old-helper"]
+    assert p["remedy"]["steps"] == ["share:old-helper"]
 
 
 def test_agents_that_arent_installed_miss_nothing(home):
@@ -99,7 +99,7 @@ def test_a_link_to_nothing(home):
     home.link(".claude/skills/gone", "../../.agents/skills/gone")
     p = problem(home.status(), "broken-")
     assert p["title"] == "gone is a link to nothing"
-    assert p["remedy"]["args"] == ["unlink", "~/.claude/skills/gone"]
+    assert p["remedy"]["steps"] == ["unlink:~/.claude/skills/gone"]
 
 
 def test_a_plugin_and_a_link_load_the_same_skill_twice(home):
@@ -114,7 +114,7 @@ def test_a_plugin_and_a_link_load_the_same_skill_twice(home):
     st = home.status()
     assert cell(st, "craze", "claude")["twice"]
     p = problem(st, "twice-claude-craze")
-    assert p["remedy"]["args"] == ["unlink", "~/.claude/skills/craze"]
+    assert p["remedy"]["steps"] == ["unlink:~/.claude/skills/craze"]
     home.file(".claude/settings.json", '{"enabledPlugins": {"craze@craze": false}}')
     assert problem(home.status(), "twice") is None
 

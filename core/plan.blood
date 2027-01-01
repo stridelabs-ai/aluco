@@ -1,0 +1,261 @@
+/// Working out a change without making it: what would be written, run, linked and moved. The
+/// preview has a number, and making the change works everything out again and stops if that
+/// number would be different.
+namespace aluco
+
+@derive(std.Json)
+pub struct Edit {
+    pub file: str = ""
+    /// `deploy, in Codex`, one for each.
+    pub what: Vec<str> = []
+    pub lines: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct Reading {
+    pub skill: str = ""
+    /// `New`, or how it goes from one version to the next.
+    pub summary: str = ""
+    pub runs: str = ""
+    pub files: Vec<aluco.FileChange> = []
+    pub third_party: bool = false
+    /// Something to know before saying yes.
+    pub warning: str = ""
+}
+
+@derive(std.Json)
+pub struct LeftOut {
+    pub what: str = ""
+    pub why: str = ""
+}
+
+/// What someone reads before they say yes.
+@derive(std.Json)
+pub struct Preview {
+    pub format: u64 = aluco.FORMAT
+    /// The number to hand back with the yes.
+    pub id: str = ""
+    pub title: str = ""
+    pub edits: Vec<aluco.Edit> = []
+    pub skills: Vec<aluco.Reading> = []
+    /// Links and folders that move, one sentence each.
+    pub moves: Vec<str> = []
+    pub left_out: Vec<aluco.LeftOut> = []
+    pub notes: Vec<str> = []
+    /// Nothing would change.
+    pub empty: bool = false
+}
+
+pub enum Action {
+    Write { file: str, text: str }
+    /// A link at `at` that reads `to`.
+    Link { at: str, to: str, of: str }
+    Move { from: str, to: str, of: str }
+    Remove { path: str, of: str }
+    /// One path of an older change goes back to how it was.
+    PutBack { change: aluco.Change, kept: aluco.Kept, of: str }
+    /// A tool, and what each skill's folder must hold afterwards.
+    Run { program: str, args: Vec<str>, npx: bool, expect: Vec<(str, str)> }
+}
+
+/// A change worked out in full.
+pub struct Work {
+    pub preview: aluco.Preview = aluco.Preview {}
+    pub steps: Vec<str> = []
+    pub actions: Vec<aluco.Action> = []
+    /// Every path that can change, and the skill it belongs to.
+    pub touched: Vec<(str, str)> = []
+    /// Skills whose entry in npx skills' record can change.
+    pub records: Vec<str> = []
+    /// The older change this takes back, and the one skill in it.
+    pub undoes: str = ""
+    pub undo_of: str = ""
+}
+
+/// Everything the steps are worked out from.
+pub struct Desk {
+    pub p: aluco.Place
+    pub cfg: aluco.Config
+    pub s: aluco.Scan
+    pub st: aluco.Status
+}
+
+pub fn Work.leave(mut w: aluco.Work, what: str, why: str) { w.preview.left_out.push(LeftOut { what: what.clone(), why: why.clone() }) }
+
+pub fn Work.touch(mut w: aluco.Work, path: str, of: str) {
+    for (a, _) in w.touched { if a == path { return } }
+    w.touched.push((path.clone(), of.clone()))
+}
+
+pub fn Desk.skill(d: aluco.Desk, name: str) -> Option<aluco.Skill> {
+    for k in d.st.skills { if k.name == name { return .Some(k.clone()) } }
+    .None
+}
+
+/// Works out `steps`. Nothing on this machine changes, though updates are tried out in an empty
+/// home folder first.
+pub fn Desk.plan(d: aluco.Desk, steps: [aluco.Step]) -> aluco.Work needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } {
+    let w = Work {}
+    for x in steps { w.steps.push(x.text()) }
+    d.plan_switches(steps, mut w)
+    d.plan_moves(steps, mut w)
+    d.plan_installs(steps, mut w)
+    w.preview.title = title_of(w, steps)
+    w.preview.empty = w.actions.len() == 0
+    if w.preview.edits.len() > 0 || w.preview.skills.len() > 0 || w.preview.moves.len() > 0 {
+        w.preview.notes.push("Start new agent sessions to be sure they notice. Aluco saves everything first, so you can undo this for $KEEP_DAYS days.")
+    }
+    w.number()
+    w
+}
+
+/// The preview's number: different whenever anything it rests on is.
+pub fn Work.number(mut w: aluco.Work) needs { std.sys.Fs } {
+    let h = std.crypto.Sha256.new()
+    for x in w.steps { h.update("$x\n") }
+    for (path, _) in w.touched { h.update("$path ${print_at(path)}\n") }
+    for x in w.records { h.update("$x\n") }
+    for a in w.actions {
+        match a {
+            .Write { file, text } => h.update("write $file\n$text\n")
+            .Link { at, to, .. } => h.update("link $at $to\n")
+            .Move { from, to, .. } => h.update("move $from $to\n")
+            .PutBack { change, kept, .. } => h.update("back ${change.id} ${kept.path} ${kept.before}\n")
+            .Remove { path, .. } => h.update("remove $path\n")
+            .Run { args, expect, .. } => {
+                h.update("run ${std.text.join(args, " ")}\n")
+                for (k, v) in expect { h.update("$k $v\n") }
+            }
+        }
+    }
+    w.preview.id = std.enc.hex_str(h.finish())[0..12].clone()
+}
+
+priv fn things(n: u64) -> str { if n == 1 { "1 skill" } else { "$n skills" } }
+
+priv fn title_of(w: aluco.Work, steps: [aluco.Step]) -> str {
+    let on: Vec<str> = []
+    let off: Vec<str> = []
+    for x in steps {
+        if x is .Switch { skill, on: yes, .. } {
+            if yes { if !on.contains(skill) { on.push(skill.clone()) } } else if !off.contains(skill) { off.push(skill.clone()) }
+        }
+    }
+    let parts: Vec<str> = []
+    if off.len() > 0 { parts.push("turn off ${if off.len() == 1 { off[0].clone() } else { things(off.len()) }}") }
+    if on.len() > 0 { parts.push("turn on ${if on.len() == 1 { on[0].clone() } else { things(on.len()) }}") }
+    let add: Vec<str> = []
+    let update: Vec<str> = []
+    for k in w.preview.skills { if k.summary == "New" { add.push(k.skill.clone()) } else { update.push(k.skill.clone()) } }
+    if update.len() > 0 { parts.push("update ${if update.len() == 1 { update[0].clone() } else { things(update.len()) }}") }
+    if add.len() > 0 { parts.push("add ${if add.len() == 1 { add[0].clone() } else { things(add.len()) }}") }
+    let shared: u64 = 0
+    let links: u64 = 0
+    for x in steps { if x is .Share { .. } { shared += 1 }; if x is .Unlink { .. } { links += 1 } }
+    if w.preview.moves.len() > 0 && shared > 0 { parts.push("share ${things(shared)} with every agent") }
+    if w.preview.moves.len() > 0 && links > 0 { parts.push("remove ${if links == 1 { "a link" } else { "$links links" }}") }
+    if parts.len() == 0 { return "Nothing to change" }
+    let out = and_list(parts)
+    "${out[0..1].upper()}${out[1..out.len()]}"
+}
+
+/// A file to write, through any link that leads to it.
+pub fn behind_link(path: str) -> str needs { std.sys.Fs } {
+    let st = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => return path.clone() }
+    if st.kind is .Symlink { std.sys.Fs.resolve(path) ?? path.clone() } else { path.clone() }
+}
+
+priv fn Desk.plan_switches(d: aluco.Desk, steps: [aluco.Step], mut w: aluco.Work) needs { std.sys.Fs } {
+    for i in 0..d.s.agents.len() {
+        let r = d.s.agents[i]
+        let label = r.agent.label()
+        let before = r.settings.clone()
+        let text = before.clone()
+        let what: Vec<str> = []
+        for x in steps {
+            let .Switch { agent, skill, on } = x else { continue }
+            if agent != r.agent { continue }
+            let name = "$skill, in $label"
+            let .Some(k) = d.skill(skill) else { w.leave(name, "There's no skill called $skill here"); continue }
+            let c = k.cells[i]
+            if c.start is .Missing { w.leave(name, "$label doesn't find it"); continue }
+            if !c.switchable { w.leave(name, c.note); continue }
+            if (c.start is .Off) != on { w.leave(name, if on { "It's on already" } else { "It's off already" }); continue }
+            let .Some(t) = d.target(r, skill) else { continue }
+            let next = r.agent.switched(text, t, on) catch { SettingsError { message } => { w.leave(name, message); continue } }
+            text = next
+            what.push(name)
+        }
+        if what.len() == 0 || text == before { continue }
+        let .Some(file) = r.agent.settings(d.p) else { continue }
+        let at = behind_link(file)
+        w.touch(at, "")
+        w.preview.edits.push(Edit { file: d.p.short(file), what, lines: file_change(file, before, text).lines })
+        w.actions.push(.Write { file: at, text })
+    }
+}
+
+/// How an agent names one of its skills.
+pub fn Desk.target(d: aluco.Desk, r: aluco.AgentRead, skill: str) -> Option<aluco.Target> {
+    for x in r.seen {
+        if x.name != skill || d.s.copies[x.copy].plugin != "" { continue }
+        let c = d.s.copies[x.copy]
+        return .Some(Target { name: if r.agent is .Codex { c.called(x) } else { x.name.clone() }, folder: x.name.clone(), file: std.path.join(c.dir, "SKILL.md") })
+    }
+    .None
+}
+
+priv fn Desk.plan_moves(d: aluco.Desk, steps: [aluco.Step], mut w: aluco.Work) needs { std.sys.Fs } {
+    let shared = std.path.join(d.p.agents, "skills")
+    let claude = std.path.join(d.p.claude, "skills")
+    for x in steps {
+        if x is .Unlink { path } {
+            let at = d.p.long(path)
+            let root = std.path.parent(at) ?? ""
+            let ours = root == shared || root == claude
+            for a in AGENTS { for r in a.roots(d.p, AgentFacts {}) { if r.dir == root { ours = true } } }
+            let now = print_at(at)
+            if !ours || at.contains("/../") { w.leave(path, "It isn't in an agent's folder of skills"); continue }
+            if !now.starts_with("link:") { w.leave(path, if now == "absent" { "It isn't there any more" } else { "It isn't a link, so removing it would delete the skill" }); continue }
+            w.touch(at, std.path.file_name(at) ?? "")
+            w.preview.moves.push("Remove the link ${d.p.short(at)}, which leads to ${now[5..now.len()]}. What it leads to stays")
+            w.actions.push(.Remove { path: at.clone(), of: std.path.file_name(at) ?? "" })
+            continue
+        }
+        let .Share { skill } = x else { continue }
+        let .Some(k) = d.skill(skill) else { w.leave(skill, "There's no skill called $skill here"); continue }
+        if k.installer is .Plugin || k.installer is .Omarchy { w.leave(skill, k.detail); continue }
+        let dir = d.p.long(k.dir)
+        let home = std.path.parent(dir) ?? ""
+        let in_shared = std.path.join(shared, skill)
+        let in_claude = std.path.join(claude, skill)
+        let place = dir.clone()
+        if home != shared && print_at(in_shared) == "absent" {
+            w.touch(in_shared, skill)
+            let in_agent = home == claude
+            for a in AGENTS { for r in a.roots(d.p, AgentFacts {}) { if r.dir == home { in_agent = true } } }
+            if in_agent {
+                w.touch(dir, skill)
+                w.preview.moves.push("Move ${d.p.short(dir)} to ${d.p.short(in_shared)}")
+                w.actions.push(.Move { from: dir.clone(), to: in_shared.clone(), of: skill.clone() })
+                place = in_shared.clone()
+            } else {
+                w.preview.moves.push("Link ${d.p.short(in_shared)} to ${d.p.short(dir)}")
+                w.actions.push(.Link { at: in_shared.clone(), to: link_text(shared, dir), of: skill.clone() })
+            }
+        } else if home != shared && k.cells[1].start is .Missing { w.leave(skill, "${d.p.short(in_shared)} is something else already"); continue }
+        let there = print_at(in_claude)
+        if there == "absent" || in_claude == dir {
+            w.touch(in_claude, skill)
+            w.preview.moves.push("Link ${d.p.short(in_claude)} to ${d.p.short(place)}")
+            w.actions.push(.Link { at: in_claude, to: link_text(claude, place), of: skill.clone() })
+        }
+    }
+}
+
+/// What a link in `dir` says to reach `to`: relative inside the home folder's own folders, as
+/// npx and the CLIs write them.
+priv fn link_text(dir: str, to: str) -> str {
+    let home = std.path.parent(std.path.parent(dir) ?? "") ?? ""
+    if home != "" && to.starts_with("$home/.") { "../../${to[home.len() + 1..to.len()]}" } else { to.clone() }
+}

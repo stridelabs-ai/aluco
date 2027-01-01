@@ -259,10 +259,26 @@ priv fn or_empty(text: str) -> str { if text.trim().len() == 0 { "{}\n" } else {
 
 /// Sets `group.key` to the string `value`, adding `group` when it isn't there.
 pub fn json_set_in(text: str, group: str, key: str, value: str) -> str fails { aluco.JsonEditError } {
+    json_set_raw(text, group, key, std.json.encode(value))?
+}
+
+/// The text of `group.key`'s value, just as it's written.
+pub fn json_raw_in(text: str, group: str, key: str) -> Option<str> fails { aluco.JsonEditError } {
+    if text.trim().len() == 0 { return .None }
+    let src: [u8] = text
+    let root = root_of(src)?
+    let .Some(g) = entry_named(root, group) else { return .None }
+    let h = holder_of(src, root, g, '{', group)?
+    let .Some(i) = entry_named(h, key) else { return .None }
+    try std.bytes.to_str(src[h.entries[i].value..h.entries[i].end])
+}
+
+/// Sets `group.key` to `raw`, which is JSON already.
+pub fn json_set_raw(text: str, group: str, key: str, raw: str) -> str fails { aluco.JsonEditError } {
     let full = or_empty(text)
     let src: [u8] = full
     let root = root_of(src)?
-    let member = "${std.json.encode(key)}: ${std.json.encode(value)}"
+    let member = "${std.json.encode(key)}: $raw"
     let .Some(g) = entry_named(root, group) else {
         let step = indent_step(src)
         let pad = if root.entries.len() > 0 && has_newline(src, root.open, root.entries[0].at) { indent_at(src, root.entries[0].at) } else { step.clone() }
@@ -271,7 +287,7 @@ pub fn json_set_in(text: str, group: str, key: str, value: str) -> str fails { a
     }
     let h = holder_of(src, root, g, '{', group)?
     if entry_named(h, key) is .Some(i) {
-        return splice(src, h.entries[i].value, h.entries[i].end, std.json.encode(value))
+        return splice(src, h.entries[i].value, h.entries[i].end, raw)
     }
     append_entry(src, h, member)?
 }

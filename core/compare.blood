@@ -10,8 +10,8 @@ pub struct Difference {
     pub to: str = ""
     /// What matching would do on `to`, in words.
     pub fix: str = ""
-    /// The `aluco` arguments that do it there, or nothing when it can't be done.
-    pub args: Vec<str> = []
+    /// The changes that do it there, as `aluco change` takes them, or nothing when it can't be done.
+    pub steps: Vec<str> = []
     /// You said these differ on purpose.
     pub on_purpose: bool = false
 }
@@ -57,12 +57,12 @@ priv fn absent(k: aluco.Skill, to: aluco.Status) -> aluco.Difference {
         .Cli => {
             let there = false
             for c in to.installers.clis { if c.name == k.source && c.path != "" { there = true } }
-            if there { d.fix = "Install it with ${k.source} there"; d.args = ["add", "--cli", k.source.clone()] }
+            if there { d.fix = "Install it with ${k.source} there"; d.steps = ["cli:${k.source}"] }
             else { d.fix = "${k.source} isn't on that machine, and it brings this skill" }
         }
         .Npx => if k.freshness is .Local { d.fix = "It came from a folder on this machine, so npx skills can't copy it" } else {
             d.fix = "Install it from ${k.source}"
-            d.args = ["add", k.source.clone(), k.name.clone()]
+            d.steps = ["add:${k.name}:${k.source}"]
         }
         _ => d.fix = "Nothing says where it came from, so it can't be installed again"
     }
@@ -76,7 +76,7 @@ priv fn changed(k: aluco.Skill, other: aluco.Skill) -> aluco.Difference {
     else if k.freshness is .Local || other.freshness is .Local { d.fix = "It came from a local folder, so there's nothing to update from" }
     else if k.installer != other.installer || k.source != other.source { d.fix = "Each machine has it from a different place" }
     else if k.installer is .Unknown { d.fix = "Nothing says where it came from, so it can't be updated" }
-    else { d.fix = "Update it there"; d.args = ["update", k.name.clone()] }
+    else { d.fix = "Update it there"; d.steps = ["update:${k.name}"] }
     d
 }
 
@@ -101,15 +101,15 @@ priv fn switched(from: aluco.Status, k: aluco.Skill, to: aluco.Status, other: al
             if (a is .Off) != (b is .Off) && (a is .Off) == turn_off { who.push(from.agents[i].label.clone()); ids.push(from.agents[i].id.clone()) }
         }
         if who.len() == 0 { continue }
-        let args: Vec<str> = [if turn_off { "off" } else { "on" }, k.name.clone()]
-        for id in ids { args.push("--agent"); args.push(id.clone()) }
+        let steps: Vec<str> = []
+        for id in ids { steps.push("${if turn_off { "off" } else { "on" }}:$id:${k.name}") }
         let names = and_list(who)
         out.push(Difference {
             skill: k.name.clone()
             from: if turn_off { "Off in $names" } else { "On in $names" }
             to: if turn_off { "On in $names" } else { "Off in $names" }
             fix: if turn_off { "Turn it off in $names there" } else { "Turn it on in $names there" }
-            args
+            steps
         })
     }
     out

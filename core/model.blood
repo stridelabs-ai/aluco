@@ -141,8 +141,8 @@ pub struct Line {
 pub struct Remedy {
     /// The button's words, or nothing when there's no button.
     pub label: str = ""
-    /// The `aluco` arguments that do it, or nothing when it's yours to do.
-    pub args: Vec<str> = []
+    /// The changes that do it, as `aluco change` takes them, or nothing when it's yours to do.
+    pub steps: Vec<str> = []
     /// A file to add by hand, and what goes in it.
     pub file: str = ""
     pub content: str = ""
