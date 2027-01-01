@@ -60,7 +60,7 @@ priv fn side(a: App, mut v: ui.View<Msg>) {
             place(mut v, "Updates", updates, a.page is .Updates, .Updates)
             place(mut v, "Problems", problems, a.page is .Problems, .Problems)
             place(mut v, "Installers", "", a.page is .Installers, .Installers)
-            place(mut v, "Machines", if a.machines_read { "${a.machines.len() + 1}" } else { "" }, a.page is .Machines, .Machines)
+            place(mut v, "Machines", if a.machines_read { "${a.machines.len()}" } else { "" }, a.page is .Machines, .Machines)
             place(mut v, "History", "", a.page is .History, .History)
         }
         if a.status is .Some(st) {

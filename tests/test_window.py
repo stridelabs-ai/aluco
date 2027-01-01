@@ -272,7 +272,7 @@ def test_other_machines(busy, server):
     bare = server.add("new-box", aluco=False)
     busy.run("machines", "add", "build-box")
     with Window(busy) as w:
-        w.click("Machines 2")
+        w.click("Machines 1")
         w.see("Connected")
         w.click("Machine to add")
         w.ask(do="type", text="new-box")
