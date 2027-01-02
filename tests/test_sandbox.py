@@ -44,14 +44,14 @@ def inside(line: str, root: str) -> bool:
 
 
 def test_a_child_sees_only_the_throwaway_home(home):
-    home.env = {"CODEX_HOME": str(home.bait / ".codex"), "XDG_STATE_HOME": str(home.bait / "state"), "CLAUDE_CONFIG_DIR": str(home.bait / ".claude")}
+    home.env = {"CODEX_HOME": str(home.bait / ".codex"), "XDG_STATE_HOME": str(home.bait / "state"), "CLAUDE_CONFIG_DIR": str(home.bait / ".claude"), "MISE_DATA_DIR": str(home.bait / "mise")}
     home.cli("prox", "0.5.1")
     home.tool("git", 'env > "$HOME/git-env"; exit 1')
     home.skill("prox", cli=("prox", "0.5.1"))
     st = home.run("--json", "updates").json
     seen = dict(line.split("=", 1) for line in home.read("git-env").splitlines() if "=" in line)
     assert seen["HOME"] == str(home.path)
-    assert not {"CODEX_HOME", "XDG_STATE_HOME", "CLAUDE_CONFIG_DIR", "ALUCO_ROOT"} & seen.keys()
+    assert not {"CODEX_HOME", "XDG_STATE_HOME", "CLAUDE_CONFIG_DIR", "MISE_DATA_DIR", "ALUCO_ROOT"} & seen.keys()
     assert [k["name"] for k in st["skills"]] == ["prox"]
 
 
