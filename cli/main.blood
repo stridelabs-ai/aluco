@@ -251,7 +251,7 @@ pub fn owners_in(words: Vec<str>) -> Vec<str> fails { Stop } {
 }
 
 pub fn mine_text(mine: Vec<str>) -> str {
-    if mine.len() == 0 { return "No GitHub owner counts as you yet, so every skill from npx is third-party.\nAdd one with: aluco mine add OWNER\n" }
+    if mine.len() == 0 { return "No GitHub owner counts as you yet, so every skill from npx or a CLI is third-party.\nAdd one with: aluco mine add OWNER\n" }
     "${std.text.join(mine, "\n")}\n"
 }
 

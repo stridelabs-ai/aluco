@@ -12,7 +12,7 @@ press **Go ahead** on a page that shows all of it.
 | **Skills** | Every skill in every agent. Press a cell to switch it, or a name for the details |
 | **Updates** | What's behind, what would run, and what's left alone |
 | **Problems** | What doesn't work, and a button where Aluco can fix it |
-| **Installers** | Your CLIs and `npx skills`, and a place to add more skills |
+| **Installers** | The CLIs that bring skills and `npx skills`, and a place to add more skills |
 | **Machines** | Your other machines, and what differs on them |
 | **History** | The changes of the last 30 days, each with **Undo** |
 

@@ -59,6 +59,6 @@ priv fn group(a: App, st: aluco.Status, mut v: ui.View<Msg>, key: str, title: st
 priv fn update_words(k: aluco.Skill, last: str, mut v: ui.View<Msg>) {
     let name = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(rgb(INK)), hover_color: .Some(rgb(BLUE)), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(12.0, 7.0) })
     v.button_box("open", k.name, .Fill, .Hug, name, .Open { skill: k.name.clone() })
-    cell_text(mut v, "why", "${k.detail}${if k.third_party && k.freshness is .Update { ". Third-party, so read it first" } else { "" }}", ui.FACE_REGULAR, DIM)
+    cell_text(mut v, "why", "${k.detail}${if k.third_party && starts_ticked(k) { ". Third-party, so read it first" } else { "" }}", ui.FACE_REGULAR, DIM)
     if last == "" { cell_text(mut v, "state", fresh_word(k), ui.FACE_REGULAR, fresh_color(k.freshness)) } else { cell_text(mut v, "runs", if k.runs == "" { "Upgrade ${k.source} yourself" } else { k.runs.clone() }, ui.FACE_MONO, INK) }
 }

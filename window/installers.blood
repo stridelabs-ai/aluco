@@ -7,7 +7,7 @@ priv const NPX_SHARES: [ui.GridTrack; 3] = [.Fr { n: 2.6 }, .Fr { n: 0.8 }, .Fr 
 pub fn installers_page(a: App, mut v: ui.View<Msg>) {
     heading(mut v, "Installers", "Each skill is updated by whatever installed it. This page shows who that is, and adds more.") { mut v => let _ = v.scope_id() }
     let .Some(st) = a.status else { no_facts(a, mut v); return }
-    section(mut v, "clis-title", "Your CLIs", "Found by the marker file that each CLI leaves in the skills it installs.")
+    section(mut v, "clis-title", "CLIs that bring skills", "Found by the marker file each one leaves beside its skills, or by name for those that Aluco knows.")
     let frame = framed(mut v)
     v.col("clis", ui.Box { style: frame }) { mut v =>
         // With little room, what's left is which CLI, which version, and whether it's fine.
@@ -20,7 +20,10 @@ pub fn installers_page(a: App, mut v: ui.View<Msg>) {
             let t = st.installers.clis[i]
             if i > 0 { rule(mut v, "line $i") }
             table_row(mut v, t.name, shares) { mut v =>
-                cell_text(mut v, "name", t.name, ui.FACE_MEDIUM, INK)
+                v.col("named", ui.Box {}) { mut v =>
+                    cell_text(mut v, "name", t.name, ui.FACE_MEDIUM, INK)
+                    if t.third_party { small(mut v, "third", "Third-party") }
+                }
                 cell_text(mut v, "here", if t.path == "" { "Not here" } else if t.version == "" { "Installed" } else { t.version.clone() }, ui.FACE_REGULAR, INK)
                 if !tiny { cell_text(mut v, "newest", if t.newest == "" { "Unknown" } else { t.newest.clone() }, ui.FACE_REGULAR, if t.state is .CliBehind { BLUE } else { INK }) }
                 if !tiny { cell_text(mut v, "wrote", if t.written_by == "" { "No skill yet" } else { t.written_by.clone() }, ui.FACE_REGULAR, if t.state is .BehindCli { BLUE } else { INK }) }

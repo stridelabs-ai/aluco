@@ -164,6 +164,8 @@ pub struct Problem {
 @derive(std.Json)
 pub struct CliTool {
     pub name: str = ""
+    /// Released by an owner you haven't called yours, or from nobody knows where.
+    pub third_party: bool = false
     /// Empty when it isn't on this machine.
     pub path: str = ""
     pub version: str = ""

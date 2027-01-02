@@ -30,7 +30,7 @@ aluco add --cli parcel
 ```text
 Add parcel
 
-parcel: New
+parcel: New (third-party, so read it first)
   Runs: parcel skill install
   SKILL.md: 6 added, 0 removed
 
@@ -44,11 +44,21 @@ Aluco knows these CLIs: [codelens](https://github.com/charliek/codelens),
 [prox](https://github.com/charliek/prox), [roostctl](https://github.com/charliek/roost) and
 [strix](https://github.com/charliek/strix).
 
-For another one, say where it's released, in `~/.config/aluco/config.toml`:
+For another one, say where it's released, at the end of `~/.config/aluco/config.toml`:
 
 ```toml
 [cli.mytool]
 repo = "your-name/mytool"
+```
+
+It's listed from then on, as soon as it's on your `PATH`. The same lines with a name from the list above
+change where Aluco looks for that one.
+
+A CLI's skills count as third-party until the owner of its repo is on your list, the same as for skills
+from `npx skills`:
+
+```sh
+aluco mine add your-name
 ```
 
 ## Make your own CLI work with Aluco

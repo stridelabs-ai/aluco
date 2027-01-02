@@ -10,7 +10,8 @@ Choices made while building the first version, why, and how to go back on each.
 | **`status` never uses the network.** `updates` asks, and its answer is kept | Status stays instant and works offline | Call `check` in the `Status` arm |
 | **A CLI's newest version comes from its GitHub tags**, through `git` | No sign-in, no rate limit, and nothing to install | Change `newest_of` in `core/check.blood` |
 | **Edits to a CLI's skill are found by a trial install** in an empty home | The marker has a version but no checksum | If the CLIs start writing a checksum, read that first |
-| **No owner counts as yours until you say so**, so every npx skill starts as third-party | Guessing wrong would hide a warning | `aluco mine add your-name` |
+| **No owner counts as yours until you say so**, so every skill from npx or a CLI starts as third-party | Guessing wrong would hide a warning | `aluco mine add your-name` |
+| **A CLI is yours when the owner of its repo is**, with no setting of its own | One list says it for both. The CLIs that Aluco knows from the start are someone else's to most people | `Config.is_my_cli` in `core/config.blood` |
 | **Tests find things in the window by its accessibility tree** and press with mouse events | They read like a person's steps and survive changes of color and place | Only `tests/window.py` knows how |
 | **Another machine is reached by running `aluco` there over your own `ssh`** | Your SSH config, keys and Tailscale keep working, and nothing listens on the far side | `core/remote.blood` is the only file that starts `ssh` |
 | **SSH never asks a question** (`BatchMode`) | A hidden password or sign-in prompt would look like a hang. A machine that wants one says so | Drop the option in `Place.ssh_args` |

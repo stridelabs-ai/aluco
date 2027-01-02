@@ -107,7 +107,7 @@ pub fn Scan.cli_names(s: aluco.Scan) -> Vec<str> {
 
 priv fn newest_of(p: aluco.Place, cfg: aluco.Config, cli: str) -> aluco.CliCheck needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     let .Some(repo) = cfg.repo_of(cli) else {
-        return CliCheck { name: cli.clone(), trouble: "Aluco doesn't know where $cli is released. Add its repo to your config" }
+        return CliCheck { name: cli.clone(), trouble: "Aluco doesn't know where $cli is released. Add it to your settings as ${cli_part(cli)}, with its repo" }
     }
     let r = p.run(p.home, "git", ["-c", "credential.helper=", "ls-remote", "--tags", "--refs", "https://github.com/$repo"], 20)
     if !r.ok { return CliCheck { name: cli.clone(), trouble: r.reason() } }

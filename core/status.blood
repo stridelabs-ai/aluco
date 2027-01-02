@@ -84,6 +84,7 @@ priv fn skill_row(p: aluco.Place, cfg: aluco.Config, s: aluco.Scan, checked: alu
         k.freshness = .Elsewhere
         k.detail = "Omarchy keeps it up to date"
     } else if c.marker is .Some(m) {
+        k.third_party = !cfg.is_my_cli(m.0)
         cli_facts(mut k, checked, ins, m.0, m.1, c.wrote_hash, tree)
     } else {
         for n in s.npx { if n.name == name { npx_facts(mut k, cfg, checked, n, tree); return k } }
@@ -244,7 +245,7 @@ priv fn print_of_folder(dir: str) -> str needs { std.sys.Fs } {
 }
 
 priv fn cli_tool(p: aluco.Place, cfg: aluco.Config, s: aluco.Scan, checked: aluco.Checked, name: str) -> aluco.CliTool needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
-    let t = CliTool { name: name.clone() }
+    let t = CliTool { name: name.clone(), third_party: !cfg.is_my_cli(name) }
     let asked = checked.cli(name)
     if p.which(name) is .Some(path) {
         t.path = p.short(path)

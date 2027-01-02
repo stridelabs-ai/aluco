@@ -40,7 +40,7 @@ def test_it_shows_what_the_command_says(busy):
 
 def test_every_page_opens_and_fits_a_narrow_window(busy):
     with Window(busy, width=960) as w:
-        for page, sign in [("Updates 6", "Newer on GitHub"), ("Problems 4", "craze loads twice in Claude"), ("Installers", "Your CLIs"), ("Skills 16", "web-design-guidelines")]:
+        for page, sign in [("Updates 6", "Newer on GitHub"), ("Problems 4", "craze loads twice in Claude"), ("Installers", "CLIs that bring skills"), ("Skills 16", "web-design-guidelines")]:
             w.click(page)
             w.see(sign)
             assert [n for n in w.nodes() if n.x + n.w > 961] == [], page
@@ -273,6 +273,27 @@ def test_a_machine_that_cannot_be_read_can_be_tried_again(busy):
         w.click("Try again")
         w.see("gauntlet")
         assert not w.find("This machine couldn't be read.") and not w.find("Dismiss")
+
+
+def test_whose_a_cli_is(home):
+    home.agents()
+    home.cli("prox", "0.6.0")
+    home.skill("prox", cli=("prox", "0.5.0"))
+    home.cli("mystery", "1.0.0")
+    home.skill("mystery", cli=("mystery", "0.9.0"))
+    home.file(".config/aluco/config.toml", 'mine = ["charliek"]\n')
+    with Window(home) as w:
+        w.click("Installers")
+        w.see("mystery")
+        marks = {n.y for n in w.nodes() if n.name == "Third-party"}
+        assert len(marks) == 1 and 0 < marks.pop() - w.find("mystery").y < 40, "only mystery is someone else's"
+        w.click("Skills 2")
+        w.see("All 2")
+        w.click("mystery")
+        w.see("The mystery command, third-party")
+        w.click("Update")
+        w.see("Left out")
+        assert '[cli.mystery]' in w.words() and 'repo = "OWNER/REPO"' in w.words()
 
 
 def test_one_skills_page(busy):
