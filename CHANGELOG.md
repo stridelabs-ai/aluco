@@ -33,3 +33,4 @@
   skill that holds something huge. No longer takes parcel's server tags for releases of its command.
 - Adding and updating skills works with an `npx` or a CLI that came from mise. Trying it first no
   longer downloads the tool again each time, and never installs anything.
+- The install script works where nothing in `/tmp` may run, and recovers from a run that was cut off.
