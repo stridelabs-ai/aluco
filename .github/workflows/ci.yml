@@ -90,7 +90,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # What people install: built as a release, then installed, updated and removed on clean systems.
+  # What people install: built, then installed, updated and removed on clean systems. Once as the test
+  # build people can download, and once as release.yml does it, since a release behaves differently.
   package:
     name: Packages (${{ matrix.arch }})
     strategy:
@@ -105,23 +106,29 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - run: echo "VERSION=$(sed -n 's/^pub const VERSION.*"\(.*\)"$/\1/p' core/version.blood)-test.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+      - run: |
+          release=$(sed -n 's/^pub const VERSION.*"\(.*\)"$/\1/p' core/version.blood)
+          echo "RELEASE=$release" >> "$GITHUB_ENV"
+          echo "VERSION=$release-test.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
       - run: scripts/setup/linux-packages.sh window
       - run: scripts/setup/wgpu.sh
       - run: scripts/setup/blood.sh && echo "$PWD/.tools/blood" >> "$GITHUB_PATH"
       - run: scripts/setup/nfpm.sh
       - run: umask 077 && scripts/package/stage.sh "$VERSION" build/stage
       - run: scripts/package/archive.sh "$VERSION" build/stage dist/test
-      - run: umask 077 && scripts/package/packages.sh "$VERSION" build/stage dist/packages
       - run: cp docs/test-build.md dist/test/
       - run: sudo apt-get install -y strace >/dev/null && scripts/package/try-odd-homes.sh dist/test
       - run: scripts/package/try-install.sh dist/test "$VERSION" ubuntu:24.04
-      - run: cp dist/test/install.sh dist/packages/ && scripts/package/try-package.sh dist/packages ubuntu:24.04
       # Arch has no official image for arm64.
       - if: matrix.arch == 'x86_64'
         run: scripts/package/try-install.sh dist/test "$VERSION" archlinux:latest
+      - run: scripts/package/stage.sh "$RELEASE" build/stage
+      - run: scripts/package/archive.sh "$RELEASE" build/stage dist/release
+      - run: scripts/package/try-install.sh dist/release "$RELEASE" ubuntu:24.04
+      - run: umask 077 && scripts/package/packages.sh "$RELEASE" build/stage dist/release
+      - run: scripts/package/try-package.sh dist/release ubuntu:24.04
       - if: matrix.arch == 'x86_64'
-        run: scripts/package/try-package.sh dist/packages archlinux:latest
+        run: scripts/package/try-package.sh dist/release archlinux:latest
       # The build to try before there's a release. Only main's carries this name.
       - uses: actions/upload-artifact@v7
         with:
