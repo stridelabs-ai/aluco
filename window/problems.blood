@@ -20,13 +20,12 @@ pub fn problem_card(a: App, p: aluco.Problem, mut v: ui.View<Msg>) {
     let st = card(mut v)
     let open = a.shown_lines.contains(p.id)
     v.col(p.id, ui.Box { style: st, gap: 12.0 }) { mut v =>
-        v.row("top", ui.Box { gap: 24.0, justify: .SpaceBetween }) { mut v =>
-            v.col("words", ui.Box { gap: 4.0, max_w: 680.0 }) { mut v =>
-                para_bold(mut v, "title", p.title)
+        let stack = room(mut v).is_small()
+        beside(mut v, "top", stack, { mut v =>
+                para_title(mut v, "title", p.title, 14.0)
                 para(mut v, "detail", p.detail, 13.0, DIM)
                 if p.skills.len() > 1 { para(mut v, "skills", std.text.join(p.skills, ", "), 13.0, INK) }
-            }
-            v.row("buttons", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+            }, { mut v =>
                 button(mut v, "ignore", if p.ignored { "Show it again" } else { "Ignore" }, .Quiet, .Ignore { id: p.id.clone(), undo: p.ignored })
                 if p.lines.len() > 0 { button(mut v, "lines", if open { "Hide the lines" } else { "Show the lines" }, .Plain, .Lines { id: p.id.clone() }) }
                 if p.remedy.content != "" { button(mut v, "copy", "Copy the file", .Plain, .Copy { text: p.remedy.content.clone() }) }
@@ -35,16 +34,10 @@ pub fn problem_card(a: App, p: aluco.Problem, mut v: ui.View<Msg>) {
                     for x in p.remedy.steps { words.push(x.clone()) }
                     button(mut v, "fix", p.remedy.label, .Plain, .Look { machine: a.machine.clone(), words })
                 }
-            }
-        }
+            })
         if p.remedy.file != "" { file_box(mut v, p.remedy.file, p.remedy.content) }
         if open { lines_box(p, mut v) }
     }
-}
-
-priv fn para_bold(mut v: ui.View<Msg>, key: str, text: str) {
-    let st = type_style(mut v, 14.0, ui.FACE_SEMIBOLD, INK)
-    v.text_box(key, text, .Fill, .Hug, st)
 }
 
 /// A file's name over its contents, in a monospaced box.

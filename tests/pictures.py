@@ -31,6 +31,28 @@ def machines(home: Home, folder: Path) -> Server:
     return s
 
 
+def narrow(w: Window, out: Path) -> None:
+    """The same pages in the widths a tiling desktop gives: half a laptop, and a third of one."""
+    for width in (729, 500):
+        w.ask(do="resize", x=width, y=760)
+        to = out / f"{width}"
+        to.mkdir(exist_ok=True)
+        for page in ("Skills", "Updates", "Problems", "Installers", "Machines", "History"):
+            w.click(next(n.name for n in w.nodes() if n.name.split()[:1] == [page] and n.y < 110))
+            w.settle()
+            w.shot(to / f"{page.lower()}.png")
+        w.click(next(n.name for n in w.nodes() if n.name.startswith("Skills") and n.y < 110))
+        w.click("gauntlet")
+        w.see("Back to all skills")
+        w.shot(to / "skill.png")
+        w.click("History")
+        w.click("Undo")
+        w.see("Nothing is written yet. This is everything that would change.")
+        w.click("Read the changes")
+        w.shot(to / "review.png")
+        w.click("Cancel")
+
+
 def take(out: Path, width: int = 1180, height: int = 860) -> None:
     with tempfile.TemporaryDirectory(prefix="aluco-") as tmp:
         home = Home(path=Path(tmp) / "home", bait=Path(tmp) / "elsewhere")
@@ -69,6 +91,7 @@ def take(out: Path, width: int = 1180, height: int = 860) -> None:
                 w.click("History")
                 w.see("Undo")
                 w.shot(out / "history.png")
+                narrow(w, out)
         finally:
             others.close()
 

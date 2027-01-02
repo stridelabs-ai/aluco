@@ -2,6 +2,8 @@
 # Makes the .deb and the Arch package from a staged tree:
 #   scripts/package/packages.sh VERSION STAGE OUT
 set -euo pipefail
+# Everyone has to be able to read what gets packed, whatever the umask of the shell this runs in.
+umask 022
 version=$1 stage=$(realpath "$2") out=$3
 cd "$(dirname "$0")/../.."
 mkdir -p "$out"

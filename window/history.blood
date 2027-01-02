@@ -9,13 +9,14 @@ pub fn history_page(a: App, mut v: ui.View<Msg>) {
     if all.len() == 0 { para(mut v, "none", "Aluco hasn't changed anything here.", 13.0, DIM); return }
     let frame = framed(mut v)
     v.col("changes", ui.Box { style: frame }) { mut v =>
-        header_row(mut v, ["When", "What", "State", ""], CHANGE_SHARES)
+        let shares: Vec<ui.GridTrack> = if room(mut v) is .Tiny { [.Fixed(88.0), .Fr(1.0), .Fixed(80.0), .Fixed(72.0)] } else { CHANGE_SHARES.to_vec() }
+        header_row(mut v, ["When", "What", "State", ""], shares)
         for i in 0..all.len() {
             let c = all[i]
             if i > 0 { rule(mut v, "line $i") }
             let failed: u64 = 0
             for r in c.results { if r.ended is .Failed { failed += 1 } }
-            table_row(mut v, "change ${c.id}", CHANGE_SHARES) { mut v =>
+            table_row(mut v, "change ${c.id}", shares) { mut v =>
                 cell_text(mut v, "when", ago(a.now, c.at), ui.FACE_REGULAR, DIM)
                 cell_text(mut v, "what", c.title, ui.FACE_MEDIUM, INK)
                 cell_text(mut v, "state", if failed > 0 { "$failed failed" } else if c.over && c.undoes == "" { "Undone" } else { "Done" }, ui.FACE_REGULAR, if failed > 0 { RED } else { DIM })
