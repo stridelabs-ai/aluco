@@ -19,7 +19,7 @@ pub fn clear_leftovers(p: aluco.Place) needs { std.sys.Fs } {
         let .Some(held) = std.sys.Fs.try_lock_path(std.path.join(p.state, "changes"))? else { return }
         defer (move held).release()
         for c in open { for k in c.kept { clear_beside(k.path)?; clear_beside(behind_link(k.path))? } }
-    } catch { std.sys.IoError { .. } => () }
+    } catch { std.sys.IoError { .. } => return }
 }
 
 /// Ends a change that was stopped before anything was different.
