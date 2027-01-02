@@ -1,6 +1,7 @@
 .blood/
 /build/
 /dist/
+/site-build/
 *.o
 __pycache__/
 .pytest_cache/
