@@ -6,7 +6,7 @@ first.
 
 Aluco is a desktop window and an `aluco` command for Linux. It's being built now, and there's no
 release yet. [Trying a test build](docs/test-build.md) says how to look at it before then, without a
-password.
+password, and the [documentation](https://stridelabs-ai.github.io/aluco/) has the rest.
 
 ![The grid of skills and agents](docs/pictures/skills.png)
 
