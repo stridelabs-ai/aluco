@@ -14,12 +14,21 @@ pub struct Ran {
 /// A child process needs these.
 pub const SECOND: u64 = 1_000_000_000
 
-/// Runs `program`, found on Aluco's own search path when it's a bare name, with `home` as its home folder and waits up to `seconds` for it.
+/// Runs `program`, found on Aluco's own search path when it's a bare name, with `home` as its home
+/// folder and waits up to `seconds` for it. In any home but this machine's own, a program from mise
+/// is run without its shim.
 pub fn Place.run(p: aluco.Place, home: str, program: str, args: [str], seconds: u64) -> aluco.Ran needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
-    let cmd = std.sys.command(if program.contains("/") { program.clone() } else { p.which(program) ?? program.clone() })
+    let dirs = if home == p.home { p.search_dirs() } else { p.trial_dirs() }
+    let shim = home != p.home && (std.path.parent(program) ?? "") == p.mise_shims
+    let tool = if shim { base(program) } else { program.clone() }
+    let found = if tool.contains("/") { Option.Some(tool.clone()) } else { which_in(dirs, tool) }
+    if found is .None && is_program(std.path.join(p.mise_shims, tool)) {
+        return Ran { ok: false, code: 127, out: "", err: "", trouble: "$tool comes from mise, which hasn't installed it. Try: mise install" }
+    }
+    let cmd = std.sys.command(found ?? tool)
     for a in args { cmd.args.push(a.clone()) }
     cmd.cwd = home.clone()
-    cmd.env = .Some(p.child_env(home))
+    cmd.env = .Some(p.child_env(home, dirs))
     cmd.timeout_ns = seconds * SECOND
     try {
         let o = std.sys.Process.run_status(cmd)?

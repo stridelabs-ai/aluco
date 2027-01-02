@@ -29,5 +29,5 @@
 - Works in a narrow window, down to about 420 points: the page list moves to the top, tables stack, and
   skills always keep their names.
 - The setup script for the graphics library works in a shell that lets nobody else read new files.
-- Adding and updating skills works with an `npx` that came from mise. Trying it first no longer
-  downloads Node again each time, which could run out of time.
+- Adding and updating skills works with an `npx` or a CLI that came from mise. Trying it first no
+  longer downloads the tool again each time, and never installs anything.

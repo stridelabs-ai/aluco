@@ -293,27 +293,48 @@ def source(home):
     return home
 
 
-def test_add_with_npx_from_mise(source):
-    """A trial moves the home folder, and mise's shims must still find the tools in yours."""
-    source.npx_from_mise()
+def shim_homes(home):
+    """The home folder each run of a mise shim had."""
+    f = home.path / "shim-ran"
+    return f.read_text().splitlines() if f.exists() else []
+
+
+def test_a_trial_never_runs_a_mise_shim(source):
+    """A shim can install tools and set folders that lead back here, before anyone said yes."""
+    source.from_mise("npx")
+    source.cli("prox", "0.6.0")
+    source.from_mise("prox")
+    pre = source.run("--json", "change", "add:gauntlet:charliek/agent-skills", "cli:prox").json
+    assert pre["left_out"] == [] and {k["skill"] for k in pre["skills"]} == {"gauntlet", "prox"}
+    assert set(shim_homes(source)) <= {str(source.path)}, "only ever asked its version, at home"
+    go(source, "change", "add:gauntlet:charliek/agent-skills", "cli:prox")
+    assert source.start("gauntlet", "claude") == source.start("prox", "claude") == "auto"
+    assert set(shim_homes(source)) == {str(source.path)}
+
+
+def test_a_tool_mise_has_not_installed_says_so(source):
+    source.from_mise("npx", installed=False)
+    source.env["PATH"] = source.env["PATH"].split(":")[0]
+    source.link(".local/bin/git", "/usr/bin/git")
+    for d in ("/usr/bin/npx", "/bin/npx", "/usr/local/bin/npx"):
+        if os.path.exists(d):
+            pytest.skip("this machine has another npx, which is used instead")
     pre = source.run("--json", "add", "charliek/agent-skills").json
-    assert pre["left_out"] == [] and [k["skill"] for k in pre["skills"]] == ["gauntlet"]
-    go(source, "add", "charliek/agent-skills")
-    assert source.start("gauntlet", "claude") == "auto"
+    assert pre["empty"] and "npx comes from mise, which hasn't installed it. Try: mise install" in pre["left_out"][0]["why"]
+    assert shim_homes(source) == []
 
 
 @pytest.mark.parametrize("moved_by", ["XDG_DATA_HOME", "MISE_DATA_DIR"])
-def test_add_with_mise_somewhere_else(source, moved_by):
-    """Without `--root`, mise's folders are wherever this machine's variables put them."""
-    source.npx_from_mise("data/mise", "settings/mise")
-    at = {
-        "XDG_DATA_HOME": {"XDG_DATA_HOME": str(source.path / "data"), "XDG_CONFIG_HOME": str(source.path / "settings")},
-        "MISE_DATA_DIR": {"MISE_DATA_DIR": str(source.path / "data/mise"), "MISE_CONFIG_DIR": str(source.path / "settings/mise")},
-    }[moved_by]
+def test_mise_somewhere_else(source, moved_by):
+    """Without `--root`, mise's folder is wherever this machine's variables put it."""
+    source.from_mise("npx", "data/mise")
+    at = {"XDG_DATA_HOME": str(source.path / "data")} if moved_by == "XDG_DATA_HOME" else {"MISE_DATA_DIR": str(source.path / "data/mise")}
     env = {**source.environment(), "HOME": str(source.path), **at}
+    env["PATH"] = f"{env['PATH'].split(':')[0]}:{source.path}/.local/bin:/usr/bin:/bin"
     out = subprocess.run([ALUCO, "--json", "add", "charliek/agent-skills"], env=env, cwd=source.path, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=50).stdout
     pre = json.loads(out)
     assert pre["left_out"] == [] and [k["skill"] for k in pre["skills"]] == ["gauntlet"]
+    assert shim_homes(source) == []
 
 
 def test_ignoring_a_problem(home):

@@ -21,9 +21,8 @@ pub struct Place {
     /// Saved copies, history and the last check.
     pub state: str
     pub config: str
-    /// mise's settings and the tools it installed. Its shims need both to run anything.
-    pub mise_config: str
-    pub mise_data: str
+    /// mise's stand-ins for the tools it installed. Each asks mise what to run.
+    pub mise_shims: str
 }
 
 priv fn under(home: str, rest: str) -> str { std.path.join(home, rest) }
@@ -42,8 +41,7 @@ pub fn Place.at(home: str, sandbox: bool) -> aluco.Place {
         npx_lock: under(home, ".agents/.skill-lock.json")
         state: under(home, ".local/state/aluco")
         config: under(home, ".config/aluco")
-        mise_config: under(home, ".config/mise")
-        mise_data: under(home, ".local/share/mise")
+        mise_shims: under(home, ".local/share/mise/shims")
     }
 }
 
@@ -76,13 +74,9 @@ pub fn Place.find(root: Option<str>) -> aluco.Place needs { std.sys.Env, std.sys
         // npx skills keeps its record there too, when this is set.
         p.npx_lock = std.path.join(d, "skills/.skill-lock.json")
     }
-    if std.sys.Env.var_non_empty("XDG_CONFIG_HOME") is .Some(d) {
-        p.config = std.path.join(d, "aluco")
-        p.mise_config = std.path.join(d, "mise")
-    }
-    if std.sys.Env.var_non_empty("XDG_DATA_HOME") is .Some(d) { p.mise_data = std.path.join(d, "mise") }
-    if std.sys.Env.var_non_empty("MISE_CONFIG_DIR") is .Some(d) { p.mise_config = d.clone() }
-    if std.sys.Env.var_non_empty("MISE_DATA_DIR") is .Some(d) { p.mise_data = d.clone() }
+    if std.sys.Env.var_non_empty("XDG_CONFIG_HOME") is .Some(d) { p.config = std.path.join(d, "aluco") }
+    if std.sys.Env.var_non_empty("XDG_DATA_HOME") is .Some(d) { p.mise_shims = std.path.join(d, "mise/shims") }
+    if std.sys.Env.var_non_empty("MISE_DATA_DIR") is .Some(d) { p.mise_shims = std.path.join(d, "shims") }
     p
 }
 
@@ -105,7 +99,7 @@ pub fn Place.long(p: aluco.Place, path: str) -> str {
 pub fn Place.tool_dirs(p: aluco.Place) -> Vec<str> {
     [
         under(p.home, ".local/bin"),
-        std.path.join(p.mise_data, "shims"),
+        p.mise_shims.clone(),
         under(p.home, ".bun/bin"),
         under(p.home, ".cargo/bin"),
         under(p.home, "go/bin"),
@@ -116,9 +110,9 @@ pub fn Place.tool_dirs(p: aluco.Place) -> Vec<str> {
     ]
 }
 
-/// The search path for child processes: this process's own, then any tool folder it lacks. In a
-/// sandbox the throwaway home's `.local/bin` comes first, so a test can stand in for a tool.
-pub fn Place.search_path(p: aluco.Place) -> str needs { std.sys.Env } {
+/// Where child processes look for tools: this process's own path, then any tool folder it lacks.
+/// In a sandbox the throwaway home's `.local/bin` comes first, so a test can stand in for a tool.
+pub fn Place.search_dirs(p: aluco.Place) -> Vec<str> needs { std.sys.Env } {
     let out: Vec<str> = []
     if p.sandbox { out.push(under(p.home, ".local/bin")) }
     for d in (std.sys.Env.var("PATH") ?? "").split(":") {
@@ -127,26 +121,48 @@ pub fn Place.search_path(p: aluco.Place) -> str needs { std.sys.Env } {
     for d in p.tool_dirs() {
         if !out.contains(d) { out.push(d.clone()) }
     }
-    std.text.join(out, ":")
+    out
+}
+
+/// The same for a child whose home folder is moved, with mise's shims swapped for the tools behind
+/// them. A shim reads mise's settings, which can point back at the real home, and it installs what's
+/// missing. Nothing may do either before the person has said yes.
+pub fn Place.trial_dirs(p: aluco.Place) -> Vec<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let dirs = p.search_dirs()
+    if !is_there(p.mise_shims) { return dirs }
+    let out: Vec<str> = []
+    for d in dirs {
+        if d != p.mise_shims { if !out.contains(d) { out.push(d.clone()) }; continue }
+        for line in p.run(p.home, "mise", ["bin-paths"], 10).out.lines() {
+            let real = line.trim()
+            if real.starts_with("/") && !out.contains(real) { out.push(real.clone()) }
+        }
+    }
+    out
+}
+
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?; true } catch { std.sys.IoError { .. } => false }
 }
 
 /// Variables that move an agent, an installer or a shell tool away from the home folder.
-priv const HOME_MOVERS: [str; 20] = [
+priv const HOME_MOVERS: [str; 16] = [
     "HOME", "PATH", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "GEMINI_HOME",
     "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "ALUCO_ROOT",
     "NPM_CONFIG_USERCONFIG", "npm_config_userconfig", "NPM_CONFIG_PREFIX", "SSH_AUTH_SOCK", "GIT_CONFIG_GLOBAL",
-    "MISE_CONFIG_DIR", "MISE_DATA_DIR", "MISE_STATE_DIR", "MISE_CACHE_DIR",
 ]
 
 priv fn is_home_mover(name: str) -> bool {
     for m in HOME_MOVERS { if m == name { return true } }
-    false
+    // mise has a dozen of these for its folders and files.
+    name.starts_with("MISE_")
 }
 
-/// The whole environment for a child process whose home folder is `home`. It keeps what the
+/// The whole environment for a child process whose home folder is `home`, which finds tools in
+/// `dirs`. It keeps what the
 /// child needs to reach the network, such as proxies and certificates. A moved home gets no
 /// `XDG_*` variables, so each tool falls back to its usual folders below it.
-pub fn Place.child_env(p: aluco.Place, home: str) -> Vec<str> needs { std.sys.Env } {
+pub fn Place.child_env(p: aluco.Place, home: str, dirs: Vec<str>) -> Vec<str> needs { std.sys.Env } {
     let moved = p.sandbox || home != p.home
     let out: Vec<str> = []
     for (k, v) in std.sys.Env.vars() {
@@ -157,21 +173,19 @@ pub fn Place.child_env(p: aluco.Place, home: str) -> Vec<str> needs { std.sys.En
     // Git asks for nothing here. A private repo it can't read is reported, not waited for.
     out.push("GIT_TERMINAL_PROMPT=0")
     out.push("GIT_ASKPASS=true")
-    if home != p.home {
-        // A trial home would otherwise download npx's packages again each time.
-        out.push("npm_config_cache=${under(p.home, ".npm")}")
-        // And mise's shims would find no tools below it, and download those again too.
-        out.push("MISE_CONFIG_DIR=${p.mise_config}")
-        out.push("MISE_DATA_DIR=${p.mise_data}")
-    }
+    // A trial home would otherwise download npx's packages again each time.
+    if home != p.home { out.push("npm_config_cache=${under(p.home, ".npm")}") }
     out.push("HOME=$home")
-    out.push("PATH=${p.search_path()}")
+    out.push("PATH=${std.text.join(dirs, ":")}")
     out
 }
 
 /// The full path of a tool on this machine's search path.
-pub fn Place.which(p: aluco.Place, tool: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
-    for d in p.search_path().split(":") {
+pub fn Place.which(p: aluco.Place, tool: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } { which_in(p.search_dirs(), tool) }
+
+/// The full path of a tool in the first of `dirs` that has it.
+pub fn which_in(dirs: [str], tool: str) -> Option<str> needs { std.sys.Fs } {
+    for d in dirs {
         let at = std.path.join(d, tool)
         if is_program(at) { return .Some(at) }
     }
@@ -179,7 +193,7 @@ pub fn Place.which(p: aluco.Place, tool: str) -> Option<str> needs { std.sys.Env
 }
 
 /// Whether `path` is a file someone may run. Follows links, as a shell does.
-priv fn is_program(path: str) -> bool needs { std.sys.Fs } {
+pub fn is_program(path: str) -> bool needs { std.sys.Fs } {
     try {
         let real = std.sys.Fs.resolve(path)?
         let st = std.sys.Fs.stat(real)?

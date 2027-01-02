@@ -183,21 +183,19 @@ class Home:
         }
         self.file(".local/bin/npx", FAKE_NPX.read_text().replace("SETUP: dict = {}", f"SETUP: dict = {setup!r}"), 0o755)
 
-    def npx_from_mise(self, data: str = ".local/share/mise", config: str = ".config/mise") -> None:
-        """Moves the stand-in `npx` behind a shim like mise's, which runs a tool only when it finds
-        both mise's settings and its installed tools. The real one downloads the tool again."""
-        real = self.path / data / "installs/node/26/bin/npx"
+    def from_mise(self, name: str, data: str = ".local/share/mise", installed: bool = True) -> None:
+        """Moves a stand-in tool behind a mise shim. Like the real ones, the shim installs what's
+        missing and sets what mise's settings say, so a trial must never run it: it leaves a mark
+        in `shim-ran`, with the home folder it had. `mise bin-paths` says where the tool is."""
+        real = self.path / data / f"installs/{name}/1/bin/{name}"
         real.parent.mkdir(parents=True)
-        (self.path / ".local/bin/npx").rename(real)
-        self.file(f"{config}/config.toml", '[tools]\nnode = "26"\n')
-        self.file(f"{data}/shims/npx", """#!/bin/sh
-config="${MISE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/mise}/config.toml"
-tool="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/installs/node/26/bin/npx"
-[ -f "$config" ] || { echo "mise ERROR No version is set for shim: npx" >&2; exit 1; }
-[ -x "$tool" ] || { echo "mise would download node again" >&2; exit 1; }
-exec "$tool" "$@"
-""", 0o755)
-        # Ahead of any real npx, as Omarchy and mise put it.
+        (self.path / ".local/bin" / name).rename(real)
+        if not installed:
+            real.unlink()
+        self.file(f"{data}/shims/{name}", f'#!/bin/sh\necho "$HOME" >> "{self.path}/shim-ran"\nexec "{real}" "$@"\n', 0o755)
+        bins = f'for d in "{self.path / data}"/installs/*/*/bin; do [ -n "$(ls "$d")" ] && echo "$d"; done; true'
+        self.tool("mise", f'[ "$1" = bin-paths ] && [ "$HOME" = "{self.path}" ] || {{ echo "mise ERROR not trusted" >&2; exit 1; }}\n{bins}')
+        # Ahead of any real tool, as Omarchy and mise put it.
         self.env["PATH"] = f"{self.path / data / 'shims'}:/usr/bin:/bin"
 
     def release(self, source: str, name: str, body: str, about: str = "") -> None:

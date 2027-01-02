@@ -87,7 +87,7 @@ pub fn Place.ssh_args(p: aluco.Place, target: str, line: str) -> Vec<str> {
 priv fn start_ssh(p: aluco.Place, target: str, line: str) -> std.sys.IoChild needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
     let cmd = std.sys.command(p.which("ssh") ?? "ssh")
     cmd.args = p.ssh_args(target, line)
-    cmd.env = .Some(p.child_env(p.home))
+    cmd.env = .Some(p.child_env(p.home, p.search_dirs()))
     std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
 }
 
