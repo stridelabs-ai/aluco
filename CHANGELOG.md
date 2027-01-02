@@ -46,3 +46,5 @@
 - Another machine whose login prints a greeting works. One whose SSH key changed is named as such.
 - On a machine where Aluco only reads, `--yes` fails in place of leaving as if it had worked. Undoing
   an undo makes the first change undoable again.
+- The window shows a change as soon as it's made. Leaving its page by the page list, without pressing
+  Close, used to keep the old skills on show.

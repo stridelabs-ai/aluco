@@ -43,6 +43,8 @@ pub struct Review {
     pub done: Option<aluco.Change> = .None
     /// Where to go back to.
     pub from: Page = .Skills
+    /// It was told to go ahead, so the next answer about a change is its own.
+    pub going: bool = false
 }
 
 pub enum Msg {
@@ -58,6 +60,9 @@ pub enum Msg {
     Copy { text: str }
     Dismiss
     Answer { goal: For, machine: str, text: str, ok: bool }
+    /// Skills or settings on a machine may not be what was last read. Whatever finds that out says
+    /// so with this, and needs to know nothing about what's on show.
+    Changed { machine: str }
     /// Show another machine, or this one for "".
     Switch { machine: str }
     /// Compare this machine with another, or stop.
@@ -116,6 +121,8 @@ pub struct App {
     /// Commands waiting to start, and what the running ones are for.
     pub asks: Vec<Ask> = []
     pub running: Vec<Running> = []
+    /// Running commands that may have looked before something changed. Each is asked again.
+    pub outdated: Vec<Running> = []
     /// Something that went wrong, shown until it's dismissed.
     pub trouble: str = ""
     /// The time in unix seconds, for "2 minutes ago".
@@ -177,6 +184,7 @@ pub fn App.update(mut a: App, move msg: Msg) {
         .Copy { text } => a.copied = text
         .Dismiss => a.trouble = ""
         .Answer { goal, machine, text, ok } => a.answer(goal, machine, text, ok)
+        .Changed { machine } => a.catch_up(machine)
         .Switch { machine } => {
             if machine == a.machine { a.page = .Skills; return }
             a.machine = machine
@@ -245,23 +253,55 @@ priv fn App.go_ahead(mut a: App) {
     args.push("--apply")
     args.push(pre.id.clone())
     a.ask(args, .Apply)
+    a.review = .Some(Review { going: true, ..r.clone() })
+}
+
+/// Reads again what a change on `machine` could have made old, whatever page is open.
+priv fn App.catch_up(mut a: App, machine: str) {
+    if machine == a.machine {
+        a.ask_again(.Status)
+        if a.changes is .Some(_) || a.is_busy(.History) { a.ask_again(.History) }
+    }
+    if machine != "" || a.beside != "" { a.ask_again(.Machines) }
+    if a.beside != "" && (machine == "" || machine == a.beside) { a.ask_again(.Compare) }
+}
+
+/// Asks for something once more. A command that's already running may have looked too early, so
+/// its turn comes when it has answered. However many changes come meanwhile, that's one more.
+priv fn App.ask_again(mut a: App, goal: For) {
+    let machine = a.place_of(goal)
+    // Checking for updates answers with a status too, and can take a while.
+    let late = false
+    for x in a.running {
+        if x.machine != machine || !(x.goal == goal || goal is .Status && x.goal is .Check) { continue }
+        if x.goal == goal { late = true }
+        if !a.outdated.contains(x) { a.outdated.push(Running { goal: x.goal, machine: x.machine.clone() }) }
+    }
+    if late { return }
+    for x in a.asks { if x.goal == goal && x.machine == machine { return } }
+    match goal {
+        .Status => a.ask(["status"], .Status)
+        .History => a.ask(["history"], .History)
+        .Machines => a.ask(["machines"], .Machines)
+        .Compare => a.compare()
+        _ => {}
+    }
 }
 
 priv fn App.close_review(mut a: App) {
     if a.is_busy(.Apply) { return }
     let .Some(r) = a.review else { return }
     a.page = r.from
-    let changed = r.done is .Some(_)
-    let machine = r.machine.clone()
     a.review = .None
     a.shown_lines.clear()
-    if !changed { return }
-    a.flips.clear()
-    a.ticks.clear()
-    if machine == a.machine { a.ask(["status"], .Status) }
-    if machine != "" || a.beside != "" { a.ask(["machines"], .Machines) }
-    if a.beside != "" { a.compare() }
-    if a.page is .History { a.ask(["history"], .History) }
+}
+
+/// Shows a fresh status. A switch that already is as someone wanted it has nothing left to do.
+priv fn App.take_status(mut a: App, move st: aluco.Status) {
+    a.status = .Some(move st)
+    let left: Vec<Flip> = []
+    for f in a.flips { if a.cell(f.skill, f.agent) is .Some(c) { if (c.start is .Off) == f.on { left.push(f.clone()) } } }
+    a.flips = move left
 }
 
 priv fn App.compare(mut a: App) {
@@ -294,30 +334,42 @@ pub fn App.flipped(a: App, skill: str, agent: str) -> Option<bool> {
 
 priv fn App.answer(mut a: App, goal: For, machine: str, text: str, ok: bool) {
     a.running.retain { g => !(g.goal == goal && g.machine == machine) }
+    let late = Running { goal, machine: machine.clone() }
+    if a.outdated.contains(late) {
+        a.outdated.retain { g => g != late }
+        // A check that failed put nothing old on show.
+        if machine == a.place_of(goal) && (ok || !(goal is .Check)) { a.ask_again(if goal is .Check { For.Status } else { goal }) }
+    }
     // Someone moved on to another machine while this one was still answering.
     if (goal is .Status || goal is .Check || goal is .History || goal is .Hide) && machine != a.machine { return }
+    // Someone may have left the page while a change was made, and be looking at another one.
+    let shown = match a.review { .Some(r) => r.going && r.machine == machine, .None => false }
     // Part of a change can fail while the rest went well, so its own report comes first.
     if goal is .Apply {
         let c = std.json.decode<aluco.Change>(text) catch { std.json.Bad { .. } => aluco.Change {} }
         if c.id != "" {
-            let was = std.mem.take(mut a.review)
-            a.review = match move was { .Some(r) => .Some(Review { done: .Some(c), ..r }), .None => .None }
+            if shown {
+                let was = std.mem.take(mut a.review)
+                a.review = match move was { .Some(r) => .Some(Review { done: .Some(c), ..r }), .None => .None }
+                a.ticks.clear()
+            }
+            a.update(.Changed { machine: machine.clone() })
             return
         }
     }
     if !ok {
         a.trouble = trouble_in(text)
-        if goal is .Preview || goal is .Apply { a.close_review() }
+        if goal is .Preview || goal is .Apply && shown { a.close_review() }
         if goal is .Edit { a.setting_up = "" }
         return
     }
     try {
         match goal {
-            .Status | .Check => a.status = .Some(std.json.decode<aluco.Status>(text)?)
+            .Status | .Check => a.take_status(std.json.decode<aluco.Status>(text)?)
             .Machines => { a.machines = std.json.decode<Vec<aluco.MachineRow>>(text)?; a.machines_read = true }
             .Compare => a.differences = .Some(std.json.decode<Vec<aluco.Difference>>(text)?)
             .History => a.changes = .Some(std.json.decode<Vec<aluco.Change>>(text)?)
-            .Hide => a.ask(["status"], .Status)
+            .Hide => a.ask_again(.Status)
             .Allow => if a.review is .Some(r) { let words = r.words.clone(); a.ask(words, .Preview) }
             .Apply => a.trouble = "The change may have been made, but the answer couldn't be read. History shows what happened"
             .Preview => {

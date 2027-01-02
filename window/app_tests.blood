@@ -56,3 +56,87 @@ test "an answer from the machine you left is dropped" {
     a.update(.Answer { goal: .Status, machine: "build-box", text: std.json.encode(aluco.Status {}), ok: true })
     assert a.status is .Some(_)
 }
+
+/// Starts what's waiting, as the main loop does, and says what it was.
+priv fn start(mut a: App) -> Vec<Running> {
+    let out: Vec<Running> = []
+    for q in move std.mem.take(mut a.asks) {
+        out.push(Running { goal: q.goal, machine: q.machine.clone() })
+        a.running.push(Running { goal: q.goal, machine: q.machine.clone() })
+    }
+    out
+}
+
+priv fn says(mut a: App, goal: For, machine: str, text: str) { a.update(.Answer { goal, machine: machine.clone(), text: text.clone(), ok: true }) }
+
+priv fn now_off() -> str {
+    std.json.encode(aluco.Status { skills: [aluco.Skill { name: "deploy", cells: [aluco.Cell { agent: "codex", start: .Off, switchable: true }] }] })
+}
+
+/// A change on `machine` that was told to go ahead.
+priv fn going(mut a: App, machine: str) {
+    a.update(.Look { machine: machine.clone(), words: ["change", "off:codex:deploy"] })
+    let _ = start(mut a)
+    says(mut a, .Preview, machine, std.json.encode(aluco.Preview { id: "p1" }))
+    a.update(.Apply)
+    let _ = start(mut a)
+}
+
+test "a finished change is read again, whatever page is open" {
+    for leave in [false, true] {
+        let a = sample()
+        going(mut a, "")
+        if leave { a.update(.Go { page: .Installers }) }
+        says(mut a, .Apply, "", std.json.encode(aluco.Change { id: "1" }))
+        assert start(mut a) == [Running { goal: .Status }]
+    }
+}
+
+test "a status that was already on its way is asked for once more, however much changes" {
+    let a = sample()
+    a.update(.Reload)
+    let _ = start(mut a)
+    a.update(.Changed { machine: "" })
+    a.update(.Changed { machine: "" })
+    assert a.asks.len() == 0
+    says(mut a, .Status, "", std.json.encode(aluco.Status {}))
+    assert start(mut a) == [Running { goal: .Status }]
+    says(mut a, .Status, "", now_off())
+    assert a.asks.len() == 0
+}
+
+test "a check for updates that began before a change doesn't have the last word" {
+    let a = sample()
+    a.update(.Check)
+    let _ = start(mut a)
+    a.update(.Changed { machine: "" })
+    assert start(mut a) == [Running { goal: .Status }]
+    says(mut a, .Status, "", now_off())
+    says(mut a, .Check, "", std.json.encode(aluco.Status {}))
+    assert start(mut a) == [Running { goal: .Status }]
+}
+
+test "a change on another machine leaves this one's page alone" {
+    let a = sample()
+    a.update(.Changed { machine: "build-box" })
+    assert start(mut a) == [Running { goal: .Machines }]
+}
+
+test "a switch stops waiting once it's as someone wanted, and no sooner" {
+    let a = sample()
+    a.update(.Press { skill: "deploy", agent: "codex" })
+    let before = std.json.encode(a.status ?? aluco.Status {})
+    says(mut a, .Status, "", before)
+    assert a.flips.len() == 1
+    says(mut a, .Status, "", now_off())
+    assert a.flips.len() == 0
+}
+
+test "a change that ends after someone left doesn't show as another one's result" {
+    let a = sample()
+    going(mut a, "build-box")
+    a.update(.Go { page: .Skills })
+    a.update(.Look { machine: "", words: ["change", "cli:prox"] })
+    says(mut a, .Apply, "build-box", std.json.encode(aluco.Change { id: "1" }))
+    assert a.review is .Some(r) && r.done.is_none() && r.machine == ""
+}
