@@ -6,10 +6,12 @@ change first.
 
 It's a desktop window and an `aluco` command, for Linux.
 
-!!! note "There's no release yet"
+```sh
+curl -fsSL https://stridelabs-ai.github.io/aluco/install.sh | sh
+```
 
-    Aluco is being built now. You can [try a test build](test-build.md) or
-    [build it yourself](getting-started/install.md#build-it-yourself).
+That needs no password. There are [packages](getting-started/install.md) for Ubuntu, Pop!_OS, Arch and
+Omarchy too.
 
 ![The grid of skills and agents](pictures/skills.png)
 
@@ -34,7 +36,7 @@ It's a desktop window and an `aluco` command, for Linux.
 
 ## Where to go next
 
-- [Install](getting-started/install.md): a test build, or a build of your own.
+- [Install](getting-started/install.md): the script, a package, or a build of your own.
 - [Quick start](getting-started/quick-start.md): see your skills, fix one thing, take it back.
 - [Skills across agents](guides/agents.md): which folders each agent reads, and how off works.
 - [Commands](reference/commands.md): every command and option.

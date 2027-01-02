@@ -90,11 +90,12 @@ difference that's there on purpose.
 
 ## Aluco itself
 
-These work when `install.sh` installed Aluco, as it does for a test build.
+These work when [the install script](../getting-started/install.md#without-a-password) installed Aluco. A package
+is updated and removed by your package manager.
 
 | Command | What it does |
 | --- | --- |
-| `aluco self-update` | Gets the newest release. There isn't one yet, so give it `--from FILE`. `--back` returns to the version before |
+| `aluco self-update` | Gets the newest release. `--back` returns to the version before, and `--from FILE` installs an archive you have |
 | `aluco uninstall` | Removes Aluco. Your skills and your agents' settings stay. `-y` skips the question |
 
 ## How it ends

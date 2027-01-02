@@ -1,7 +1,9 @@
 # Trying a test build
 
-There's no release yet. This is how to try Aluco before there is one, without a password, and how
-to get rid of it again.
+A test build has what's coming in the next release. This is how to try one, without a password, and how
+to get rid of it again. For everyday use, [install a release](getting-started/install.md).
+
+If Aluco came from `apt` or `pacman`, remove that first. The script stops when it finds one.
 
 ## Install
 
@@ -15,7 +17,8 @@ sh ~/aluco-test/install.sh
 
 On an arm64 machine, use `aluco-test-aarch64`. Run the same three lines again for a newer build.
 
-It goes in `~/.local/share/aluco`, with a link in `~/.local/bin`. **It starts out only reading.** It
+It goes in `~/.local/share/aluco`, with a link in `~/.local/bin`, in place of a release that the install
+script put there. `aluco self-update` takes you back to the newest release. **It starts out only reading.** It
 shows you every change it would make, and makes none until you run `aluco allow-changes`. A build you
 made from a clone doesn't start that way: it asks before each change, and then makes it.
 

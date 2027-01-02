@@ -1,13 +1,12 @@
 # Install
 
-There's no release yet, so there's nothing to install from a package manager. Until there is, try a
-test build or build Aluco yourself.
+| | Install script | Package | Your own build |
+| --- | --- | --- | --- |
+| **Needs a password** | No | Yes | Yes, for the system packages |
+| **Goes in** | Your home folder | The system, for everyone | Your clone |
+| **Updates** | `aluco self-update` | With the rest of your system | `git pull`, then build again |
 
-| | Test build | Your own build |
-| --- | --- | --- |
-| **Needs a password** | No | Yes, for the system packages |
-| **Starts out** | Only reading, until you run `aluco allow-changes` | Asking before each change |
-| **Updates** | Install a newer test build | `git pull`, then build again |
+Pick one. The script stops if a package is already there, so that you never have two.
 
 ## What it runs on
 
@@ -17,10 +16,66 @@ test build or build Aluco yourself.
 Aluco uses a few tools when they're there: `npx` for skills from GitHub, `git` to look up newer
 versions, and `ssh` for your other machines.
 
-## Try a test build
+## Without a password
 
-[Trying a test build](../test-build.md) has the steps. It takes one download with the GitHub command,
-goes in your home folder, and removes itself again with `aluco uninstall`.
+```sh
+curl -fsSL https://stridelabs-ai.github.io/aluco/install.sh | sh
+```
+
+It downloads the newest release from GitHub, checks it, and puts it in `~/.local/share/aluco`, with a link
+in `~/.local/bin` and an entry in your app menu. Where the window's libraries are missing, you get the
+command alone, and it says what to install for the rest.
+
+For the command alone anyway:
+
+```sh
+curl -fsSL https://stridelabs-ai.github.io/aluco/install.sh | sh -s -- --command-only
+```
+
+`aluco self-update` gets a newer release, `aluco self-update --back` returns to the one before, and
+`aluco uninstall` removes it. Your skills and your agents' settings stay.
+
+To read the script before it runs, [open it](https://stridelabs-ai.github.io/aluco/install.sh){ target=_blank }.
+
+## Ubuntu and Pop!_OS
+
+Add the StrideLabs repository once. If you have another StrideLabs tool from it, you can skip this:
+
+```sh
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://apt.stridelabs.ai/pubkey.gpg | sudo tee /etc/apt/keyrings/apt-charliek.gpg > /dev/null
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/apt-charliek.gpg] https://apt.stridelabs.ai noble main" | sudo tee /etc/apt/sources.list.d/apt-charliek.list
+```
+
+Then:
+
+```sh
+sudo apt update
+sudo apt install aluco
+```
+
+## Arch and Omarchy
+
+Add the StrideLabs repository once, as
+[its own page](https://github.com/charliek/apt-charliek#arch-linux--omarchy-pkgsstridelabsai) says. On
+Omarchy, take its last step too, which keeps the repository when you change channels.
+
+Then, on Omarchy:
+
+```sh
+omarchy update && omarchy pkg add aluco
+```
+
+On plain Arch:
+
+```sh
+sudo pacman -Syu aluco
+```
+
+## Try what's coming next
+
+[A test build](../test-build.md) is made from each change. It starts out only reading, until you run
+`aluco allow-changes`.
 
 ## Build it yourself
 

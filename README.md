@@ -4,9 +4,8 @@ One place for the skills your coding agents use: what Claude Code, Codex, agy, G
 craze each find, what's out of date or broken, and a way to fix it that shows you the change
 first.
 
-Aluco is a desktop window and an `aluco` command for Linux. It's being built now, and there's no
-release yet. [Trying a test build](docs/test-build.md) says how to look at it before then, without a
-password, and the [documentation](https://stridelabs-ai.github.io/aluco/) has the rest.
+Aluco is a desktop window and an `aluco` command for Linux. The
+[documentation](https://stridelabs-ai.github.io/aluco/) says how to use it.
 
 ![The grid of skills and agents](docs/pictures/skills.png)
 
@@ -18,6 +17,18 @@ password, and the [documentation](https://stridelabs-ai.github.io/aluco/) has th
 - **Undo** any of it for 30 days.
 
 The command and the window do the same things. `aluco --help` lists them.
+
+## Install
+
+Without a password, in your home folder:
+
+```sh
+curl -fsSL https://stridelabs-ai.github.io/aluco/install.sh | sh
+```
+
+There are packages for [Ubuntu and Pop!_OS](https://stridelabs-ai.github.io/aluco/getting-started/install/#ubuntu-and-pop_os)
+and for [Arch and Omarchy](https://stridelabs-ai.github.io/aluco/getting-started/install/#arch-and-omarchy) too.
+It needs a system as new as Ubuntu 24.04, on x86-64 or arm64.
 
 ## Build it yourself
 
