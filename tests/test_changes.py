@@ -324,21 +324,44 @@ def test_a_mise_shim_is_known_however_it_is_found(source, path):
     assert shim_homes(source) == []
 
 
-def test_mise_shims_in_a_folder_of_their_own(source):
-    """`MISE_SHIMS_DIR` and the system's shims can be anywhere."""
-    source.from_mise("npx", "elsewhere")
+@pytest.mark.parametrize("where", [{"shims": "elsewhere"}, {"mise": "opt/mise/bin/mise"}, {"mise": ".local/bin/mise-v2026.12.3-linux-x64"}], ids=["shims", "mise", "a versioned mise"])
+def test_mise_kept_somewhere_else(source, where):
+    """`MISE_SHIMS_DIR` and the system's shims can be anywhere, and mise needn't be on `PATH`."""
+    source.from_mise("npx", **where)
     pre = source.run("--json", "add", "charliek/agent-skills").json
-    assert pre["left_out"] == [] and shim_homes(source) == []
-
-
-def test_a_tool_mise_has_not_installed_says_so(source):
-    """Another copy further along the path isn't the one that would make the change."""
-    source.from_mise("npx", installed=False)
-    source.tool("other/npx", "exit 0")
-    source.env["PATH"] = source.env["PATH"].replace(":", f":{source.path}/.local/bin/other:", 1)
-    pre = source.run("--json", "add", "charliek/agent-skills").json
-    assert pre["empty"] and "npx comes from mise, which hasn't installed it. Try: mise install" in pre["left_out"][0]["why"]
+    assert pre["left_out"] == [] and [k["skill"] for k in pre["skills"]] == ["gauntlet"]
     assert shim_homes(source) == []
+
+
+@pytest.mark.parametrize("state, why", [
+    ("missing", "npx comes from mise, which hasn't installed it. Try: mise install"),
+    ("broken", "npx comes from mise, which said: Config files are not trusted."),
+])
+def test_a_tool_mise_cant_run_says_why(source, state, why):
+    """Another copy further along the path isn't the one that would make the change."""
+    source.from_mise("npx", state=state)
+    source.file("other/npx", "#!/bin/sh\nexit 0\n", 0o755)
+    source.env["PATH"] = source.env["PATH"].replace(":", f":{source.path}/other:", 1)
+    pre = source.run("--json", "add", "charliek/agent-skills").json
+    assert pre["empty"] and why in pre["left_out"][0]["why"]
+    assert shim_homes(source) == []
+
+
+def test_a_tool_only_some_projects_take_from_mise(source):
+    """Its shim goes on to the next copy, so a trial does too."""
+    source.file("other/npx", source.read(".local/bin/npx"), 0o755)
+    source.from_mise("npx", state="inactive")
+    source.env["PATH"] = source.env["PATH"].replace(":", f":{source.path}/other:", 1)
+    pre = source.run("--json", "add", "charliek/agent-skills").json
+    assert pre["left_out"] == [] and [k["skill"] for k in pre["skills"]] == ["gauntlet"]
+    assert shim_homes(source) == []
+
+
+def test_a_shim_a_tool_finds_by_itself_installs_nothing(source):
+    """One in a folder with other things stays on the path, so mise is told not to."""
+    source.tool("prox", 'echo "$MISE_AUTO_INSTALL" > "$(dirname "$0")/../../said"; exit 1')
+    source.run("--json", "change", "cli:prox")
+    assert source.read("said") == "false\n"
 
 
 def test_a_rebuilt_cli_from_mise_is_not_an_edit(home):

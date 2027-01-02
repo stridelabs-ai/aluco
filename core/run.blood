@@ -20,9 +20,8 @@ pub fn Place.run(p: aluco.Place, home: str, program: str, args: [str], seconds: 
     let found = if program.contains("/") { program.clone() } else { p.which(program) ?? program.clone() }
     let dirs = p.search_dirs()
     if home != p.home {
-        let .Some(real) = p.real_tool(found) else {
-            return Ran { ok: false, code: 127, out: "", err: "", trouble: "${base(found)} comes from mise, which hasn't installed it. Try: mise install" }
-        }
+        let (real, trouble) = p.real_tool(found)
+        if trouble != "" { return Ran { ok: false, code: 127, out: "", err: "", trouble } }
         // What a tool needs beside it, as npx needs node, comes from the same place.
         dirs = if real != found { [std.path.parent(real) ?? "/"] } else { [] }
         for d in p.trial_dirs() { dirs.push(d.clone()) }

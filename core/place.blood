@@ -119,45 +119,72 @@ pub fn Place.search_dirs(p: aluco.Place) -> Vec<str> needs { std.sys.Env } {
     out
 }
 
-/// Whether `path` is one of mise's shims: a link to mise itself, under the name of a tool. It reads
+/// mise itself, when `path` is one of its shims: a link to it under the name of a tool. A shim reads
 /// mise's settings, which can point back at the real home, and it installs what's missing. Nothing
-/// may do either before the person has said yes, so no trial runs one.
-pub fn is_shim(path: str) -> bool needs { std.sys.Fs } {
-    if (std.path.file_name(path) ?? "") == "mise" { return false }
-    let real = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => { return false } }
-    (std.path.file_name(real) ?? "") == "mise"
+/// may do either before the person has said yes, so a trial runs the tool behind it instead.
+pub fn mise_behind(path: str) -> Option<str> needs { std.sys.Fs } {
+    if is_mise(path) { return .None }
+    let real = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => { return .None } }
+    if is_mise(real) { .Some(real) } else { .None }
 }
 
-/// The program to run in a trial for the one at `path`: itself, or the tool behind a shim.
-/// Nothing when mise hasn't installed that tool.
-pub fn Place.real_tool(p: aluco.Place, path: str) -> Option<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
-    if !is_shim(path) { return .Some(path.clone()) }
-    which_in(p.mise_dirs(), std.path.file_name(path) ?? "")
+/// Its downloads are named like `mise-v2026.12.3-linux-x64`.
+priv fn is_mise(path: str) -> bool {
+    let name = std.path.file_name(path) ?? ""
+    name == "mise" || name.starts_with("mise-v")
 }
 
-/// The folders of the tools mise has installed and would use in the home folder.
-priv fn Place.mise_dirs(p: aluco.Place) -> Vec<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
-    let out: Vec<str> = []
-    for line in p.run(p.home, "mise", ["bin-paths"], 10).out.lines() {
-        if line.starts_with("/") { out.push(line.trim().clone()) }
+/// The program a trial runs for the one at `path`, and why there's none. It's the one that the real
+/// run would end up with, so that what the preview shows is what happens.
+pub fn Place.real_tool(p: aluco.Place, path: str) -> (str, str) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let .Some(mise) = mise_behind(path) else { return (path.clone(), "") }
+    let name = std.path.file_name(path) ?? ""
+    let (dirs, trouble) = p.mise_dirs(mise)
+    if trouble != "" { return ("", "$name comes from mise, which said: $trouble") }
+    if which_in(dirs, name) is .Some(at) { return (at, "") }
+    // A shim for a tool that only some projects use goes on to the next copy, as a shell would.
+    let missing = p.run(p.home, mise, ["ls", "--current", "--missing", "--json"], 10)
+    if !missing.ok || missing.out.trim() != "{}" { return ("", "$name comes from mise, which hasn't installed it. Try: mise install") }
+    for d in p.search_dirs() {
+        let at = std.path.join(d, name)
+        if is_program(at) && mise_behind(at) is .None { return (at, "") }
     }
-    out
+    ("", "$name isn't on this machine")
+}
+
+/// The folders of the tools mise has installed and would use in the home folder, or its trouble.
+priv fn Place.mise_dirs(p: aluco.Place, mise: str) -> (Vec<str>, str) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let r = p.run(p.home, mise, ["bin-paths"], 10)
+    let out: Vec<str> = []
+    if !r.ok {
+        if r.trouble != "" { return (out, r.trouble.clone()) }
+        // Its reason comes first, and how to ask for more comes last.
+        for line in r.err.lines() { if line.trim() != "" { return (out, (line.trim().strip_prefix("mise ERROR ") ?? line.trim()).clone()) } }
+        return (out, r.reason())
+    }
+    for line in r.out.lines() { if line.starts_with("/") { out.push(line.trim().clone()) } }
+    (out, "")
 }
 
 /// `search_dirs` for a trial, with the tools mise installed in place of a folder of its shims.
 pub fn Place.trial_dirs(p: aluco.Place) -> Vec<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let out: Vec<str> = []
     for d in p.search_dirs() {
-        if !has_only_shims(d) { if !out.contains(d) { out.push(d.clone()) }; continue }
-        for real in p.mise_dirs() { if !out.contains(real) { out.push(real.clone()) } }
+        let .Some(mise) = only_shims(d) else { if !out.contains(d) { out.push(d.clone()) }; continue }
+        for real in p.mise_dirs(mise).0 { if !out.contains(real) { out.push(real.clone()) } }
     }
     out
 }
 
-priv fn has_only_shims(dir: str) -> bool needs { std.sys.Fs } {
-    let all = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => { return false } }
-    for e in all { if !is_shim(std.path.join(dir, e.name)) { return false } }
-    all.len() > 0
+/// mise itself, when everything in `dir` is one of its shims.
+priv fn only_shims(dir: str) -> Option<str> needs { std.sys.Fs } {
+    let all = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => { return .None } }
+    let mise: Option<str> = .None
+    for e in all {
+        mise = mise_behind(std.path.join(dir, e.name))
+        if mise is .None { return .None }
+    }
+    mise
 }
 
 /// Variables that move an agent, an installer or a shell tool away from the home folder.
@@ -189,7 +216,11 @@ pub fn Place.child_env(p: aluco.Place, home: str, dirs: Vec<str>) -> Vec<str> ne
     out.push("GIT_TERMINAL_PROMPT=0")
     out.push("GIT_ASKPASS=true")
     // A trial home would otherwise download npx's packages again each time.
-    if home != p.home { out.push("npm_config_cache=${under(p.home, ".npm")}") }
+    if home != p.home {
+        out.push("npm_config_cache=${under(p.home, ".npm")}")
+        // For a shim that a tool finds by itself, in a folder with other things in it.
+        out.push("MISE_AUTO_INSTALL=false")
+    }
     out.push("HOME=$home")
     out.push("PATH=${std.text.join(dirs, ":")}")
     out
