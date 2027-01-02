@@ -108,7 +108,7 @@ def test_what_differs_and_what_would_match_it(home, server):
         h.skill("gauntlet", body="new\n" if h is home else "old\n")
         h.skill("switched")
     home.skill("only-here")
-    home.skill("prox", cli=("prox", "0.5.1"))
+    home.skill("sprocket", cli=("sprocket", "0.5.1"))  # Not a name any real machine has.
     home.skill("notes")
     far.skill("only-there")
     home.npx_record(gauntlet="charliek/agent-skills", only_here="charliek/agent-skills", notes="/work/notes", switched="charliek/agent-skills")
@@ -119,7 +119,7 @@ def test_what_differs_and_what_would_match_it(home, server):
     assert found["gauntlet"]["steps"] == ["update:gauntlet"]
     assert found["only-here"]["steps"] == ["add:only-here:charliek/agent-skills"]
     assert found["switched"]["steps"] == ["off:codex:switched"]
-    assert found["prox"]["steps"] == [] and "prox isn't on that machine" in found["prox"]["fix"]
+    assert found["sprocket"]["steps"] == [] and "sprocket isn't on that machine" in found["sprocket"]["fix"]
     assert found["notes"]["steps"] == [] and "can't copy it" in found["notes"]["fix"]
     assert found["only-there"]["steps"] == []
     assert "same" not in found
