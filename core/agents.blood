@@ -235,7 +235,7 @@ priv fn craze_switched(text: str, name: str, on: bool) -> str fails { aluco.Sett
         if it != bare && it != "user:$bare" { continue }
         found = true
         if on && value != "auto" {
-            out = toml.delete_path(out, "skills.overrides.${toml.format_toml_string(key)}") catch { e => fail SettingsError { message: "$e" } }
+            out = toml_without(out, "skills.overrides.${toml.format_toml_string(key)}", "") catch { e => fail SettingsError { message: "$e" } }
         } else if !on && value != "off" {
             out = toml_set(out, "skills.overrides.${toml.format_toml_string(key)}", "\"off\"")?
         }
@@ -264,7 +264,7 @@ priv fn codex_switched(text: str, t: aluco.Target, on: bool) -> str fails { aluc
         i -= 1
         let hit = rules[i].name == t.name || (rules[i].path != "" && rules[i].path == t.file)
         if hit && !rules[i].enabled {
-            out = toml.delete_path(out, "skills.config[${rules[i].index}]") catch { e => fail SettingsError { message: "$e" } }
+            out = toml_without(out, "skills.config[${rules[i].index}]", "enabled") catch { e => fail SettingsError { message: "$e" } }
             // Taking out the last table takes the file's last line ending with it.
             if text.ends_with("\n") && !out.ends_with("\n") { out.push("\n") }
         }

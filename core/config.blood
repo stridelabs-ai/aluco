@@ -185,7 +185,7 @@ pub fn remove_machine(p: aluco.Place, name: str) needs { std.sys.Fs } fails { al
     let text = read_or_empty(config_path(p)) catch { std.sys.IoError { kind, .. } => fail ConfigError { message: kind.message() } }
     for i in 0..cfg.machines.len() {
         if cfg.machines[i].name == name {
-            save_config(p, toml.delete_path(text, "machine[$i]") catch { e => fail ConfigError { message: "$e" } })?
+            save_config(p, toml_without(text, "machine[$i]", "name") catch { e => fail ConfigError { message: "$e" } })?
             return
         }
     }
