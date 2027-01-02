@@ -5,10 +5,11 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 
 import pytest
 
-from home import AGENTS, cell, row, snapshot
+from home import AGENTS, ALUCO, cell, git, row, snapshot
 
 SETTINGS = {
     ".claude/settings.json": '{\n  // mine\n  "model": "opus",\n  "skillOverrides": {\n    "other": "user-invocable-only"\n  }\n}\n',
@@ -278,6 +279,125 @@ def test_add_from_a_repo_and_from_a_cli(home):
     assert set(left) - set(before) <= {".agents/.skill-lock.json"}
     go(home, "add", "charliek/agent-skills")
     assert {k["name"] for k in home.status()["skills"]} == {"seed", "gauntlet", "html"}
+
+
+@pytest.fixture
+def source(home):
+    """A repo with one skill to add, and nothing here yet."""
+    home.agents()
+    home.npx()
+    repo = home.bait.parent / "github/charliek/agent-skills"
+    repo.mkdir(parents=True)
+    git(repo, "init", "-q")
+    home.release("charliek/agent-skills", "gauntlet", "new\n")
+    return home
+
+
+def shim_homes(home):
+    """The home folder each run of a mise shim had."""
+    f = home.path / "shim-ran"
+    return f.read_text().splitlines() if f.exists() else []
+
+
+def test_a_trial_never_runs_a_mise_shim(source):
+    """A shim can install tools and set folders that lead back here, before anyone said yes."""
+    source.from_mise("npx")
+    source.cli("prox", "0.6.0")
+    source.from_mise("prox")
+    pre = source.run("--json", "change", "add:gauntlet:charliek/agent-skills", "cli:prox").json
+    assert pre["left_out"] == [] and {k["skill"] for k in pre["skills"]} == {"gauntlet", "prox"}
+    assert set(shim_homes(source)) <= {str(source.path)}, "only ever asked its version, at home"
+    go(source, "change", "add:gauntlet:charliek/agent-skills", "cli:prox")
+    assert source.start("gauntlet", "claude") == source.start("prox", "claude") == "auto"
+    assert set(shim_homes(source)) == {str(source.path)}
+
+
+@pytest.mark.parametrize("path", ["{shims}/:/usr/bin", "{linked}:/usr/bin", "{bin}"], ids=["a slash at the end", "a link to a shim", "not on PATH"])
+def test_a_mise_shim_is_known_however_it_is_found(source, path):
+    source.from_mise("npx")
+    shims = source.path / ".local/share/mise/shims"
+    source.link("linked/npx", str(shims / "npx"))
+    source.file("linked/other")
+    source.env["PATH"] = path.format(shims=shims, linked=source.path / "linked", bin=source.path / ".local/bin")
+    pre = source.run("--json", "add", "charliek/agent-skills").json
+    assert pre["left_out"] == [] and [k["skill"] for k in pre["skills"]] == ["gauntlet"]
+    assert shim_homes(source) == []
+
+
+@pytest.mark.parametrize("where", [{"shims": "elsewhere"}, {"mise": "opt/mise/bin/mise"}, {"mise": ".local/bin/mise-v2026.12.3-linux-x64"}], ids=["shims", "mise", "a versioned mise"])
+def test_mise_kept_somewhere_else(source, where):
+    """`MISE_SHIMS_DIR` and the system's shims can be anywhere, and mise needn't be on `PATH`."""
+    source.from_mise("npx", **where)
+    pre = source.run("--json", "add", "charliek/agent-skills").json
+    assert pre["left_out"] == [] and [k["skill"] for k in pre["skills"]] == ["gauntlet"]
+    assert shim_homes(source) == []
+
+
+@pytest.mark.parametrize("state, why", [
+    ("missing", "npx comes from mise, which hasn't installed it. Try: mise install"),
+    ("broken", "npx comes from mise, which said: Config files are not trusted."),
+])
+def test_a_tool_mise_cant_run_says_why(source, state, why):
+    """Another copy further along the path isn't the one that would make the change."""
+    source.from_mise("npx", state=state)
+    source.file("other/npx", "#!/bin/sh\nexit 0\n", 0o755)
+    source.env["PATH"] = source.env["PATH"].replace(":", f":{source.path}/other:", 1)
+    pre = source.run("--json", "add", "charliek/agent-skills").json
+    assert pre["empty"] and why in pre["left_out"][0]["why"]
+    assert shim_homes(source) == []
+
+
+def test_a_tool_only_some_projects_take_from_mise(source):
+    """Its shim goes on to the next copy, so a trial does too, whatever else mise is missing."""
+    source.file("other/npx", source.read(".local/bin/npx"), 0o755)
+    source.from_mise("npx", state="inactive")
+    source.env["PATH"] = source.env["PATH"].replace(":", f":{source.path}/other:", 1)
+    pre = source.run("--json", "add", "charliek/agent-skills").json
+    assert pre["left_out"] == [] and [k["skill"] for k in pre["skills"]] == ["gauntlet"]
+    assert shim_homes(source) == []
+
+
+@pytest.mark.parametrize("prox_from", ["its own folder", "the system"])
+def test_what_a_tool_needs_comes_from_mise_too(source, prox_from):
+    """prox runs on a helper from mise, found in a folder with other things, as the real run does.
+    An old copy of the helper sits beside the prox that its own shim goes on to."""
+    source.cli("prox", "0.6.0")
+    text = source.read(".local/bin/prox").replace("#!/bin/sh\n", "#!/bin/sh\nhelper || exit 1\n")
+    source.file("system/prox", text, 0o755)
+    source.file("system/helper", "#!/bin/sh\necho old helper >&2; exit 1\n", 0o755)
+    if prox_from == "the system":
+        source.from_mise("prox", state="inactive")
+    else:
+        source.file(".local/bin/prox", text, 0o755)
+    source.tool("helper", "exit 0")
+    source.from_mise("helper", "mixed")
+    source.file("mixed/notes.txt", "mine\n")
+    source.env["PATH"] = ":".join(str(source.path / d) for d in (".local/share/mise/shims", "mixed", "system")) + ":/usr/bin:/bin"
+    pre = source.run("--json", "change", "cli:prox").json
+    assert pre["left_out"] == [] and [k["skill"] for k in pre["skills"]] == ["prox"]
+    assert set(shim_homes(source)) <= {str(source.path)}
+
+
+def test_a_shim_a_tool_finds_by_itself_installs_nothing(source):
+    """One in a folder with other things stays on the path, so mise is told not to."""
+    source.tool("prox", 'echo "$MISE_AUTO_INSTALL" > "$(dirname "$0")/../../said"; exit 1')
+    source.run("--json", "change", "cli:prox")
+    assert source.read("said") == "false\n"
+
+
+def test_a_rebuilt_cli_from_mise_is_not_an_edit(home):
+    """A shim's size and time are mise's, so they can't say whether the CLI behind it changed."""
+    home.agents()
+    home.cli("prox", "0.6.0", {"prox": "first\n"})
+    home.from_mise("prox")
+    home.releases(prox="0.6.0")
+    real = home.path / "mise/installs/prox/1/bin/prox"
+    for text in ("first", "second"):
+        home.cli("prox", "0.6.0", {"prox": f"{text}, built again\n"})
+        home.from_mise("prox")
+        subprocess.run([real, "skill", "install"], env={"HOME": str(home.path), "PATH": "/usr/bin:/bin"}, check=True, capture_output=True)
+        home.run("updates")
+        assert row(home.status(), "prox")["freshness"] == "current", text
 
 
 def test_ignoring_a_problem(home):
