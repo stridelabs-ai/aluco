@@ -15,17 +15,20 @@ pub struct Ran {
 pub const SECOND: u64 = 1_000_000_000
 
 /// Runs `program`, found on Aluco's own search path when it's a bare name, with `home` as its home
-/// folder and waits up to `seconds` for it. In any home but this machine's own, a program from mise
-/// is run without its shim.
+/// folder and waits up to `seconds` for it. In a trial's home, a tool from mise runs without its shim.
 pub fn Place.run(p: aluco.Place, home: str, program: str, args: [str], seconds: u64) -> aluco.Ran needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
-    let dirs = if home == p.home { p.search_dirs() } else { p.trial_dirs() }
-    let shim = home != p.home && (std.path.parent(program) ?? "") == p.mise_shims
-    let tool = if shim { base(program) } else { program.clone() }
-    let found = if tool.contains("/") { Option.Some(tool.clone()) } else { which_in(dirs, tool) }
-    if found is .None && is_program(std.path.join(p.mise_shims, tool)) {
-        return Ran { ok: false, code: 127, out: "", err: "", trouble: "$tool comes from mise, which hasn't installed it. Try: mise install" }
+    let found = if program.contains("/") { program.clone() } else { p.which(program) ?? program.clone() }
+    let dirs = p.search_dirs()
+    if home != p.home {
+        let .Some(real) = p.real_tool(found) else {
+            return Ran { ok: false, code: 127, out: "", err: "", trouble: "${base(found)} comes from mise, which hasn't installed it. Try: mise install" }
+        }
+        // What a tool needs beside it, as npx needs node, comes from the same place.
+        dirs = if real != found { [std.path.parent(real) ?? "/"] } else { [] }
+        for d in p.trial_dirs() { dirs.push(d.clone()) }
+        found = real
     }
-    let cmd = std.sys.command(found ?? tool)
+    let cmd = std.sys.command(found)
     for a in args { cmd.args.push(a.clone()) }
     cmd.cwd = home.clone()
     cmd.env = .Some(p.child_env(home, dirs))

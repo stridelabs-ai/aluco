@@ -183,20 +183,23 @@ class Home:
         }
         self.file(".local/bin/npx", FAKE_NPX.read_text().replace("SETUP: dict = {}", f"SETUP: dict = {setup!r}"), 0o755)
 
-    def from_mise(self, name: str, data: str = ".local/share/mise", installed: bool = True) -> None:
-        """Moves a stand-in tool behind a mise shim. Like the real ones, the shim installs what's
-        missing and sets what mise's settings say, so a trial must never run it: it leaves a mark
-        in `shim-ran`, with the home folder it had. `mise bin-paths` says where the tool is."""
-        real = self.path / data / f"installs/{name}/1/bin/{name}"
-        real.parent.mkdir(parents=True)
+    def from_mise(self, name: str, shims: str = ".local/share/mise/shims", installed: bool = True) -> None:
+        """Has mise own a stand-in tool. As with the real one, the shim is a link to mise, which
+        installs what's missing and sets what its settings say, so a trial must never run one. Each
+        run leaves the home folder it had in `shim-ran`."""
+        real = self.path / f"mise/installs/{name}/1/bin/{name}"
+        real.parent.mkdir(parents=True, exist_ok=True)
         (self.path / ".local/bin" / name).rename(real)
         if not installed:
             real.unlink()
-        self.file(f"{data}/shims/{name}", f'#!/bin/sh\necho "$HOME" >> "{self.path}/shim-ran"\nexec "{real}" "$@"\n', 0o755)
-        bins = f'for d in "{self.path / data}"/installs/*/*/bin; do [ -n "$(ls "$d")" ] && echo "$d"; done; true'
-        self.tool("mise", f'[ "$1" = bin-paths ] && [ "$HOME" = "{self.path}" ] || {{ echo "mise ERROR not trusted" >&2; exit 1; }}\n{bins}')
+        self.tool("mise", f"""at="{self.path}/mise/installs"
+if [ "${{0##*/}}" != mise ]; then echo "$HOME" >> "{self.path}/shim-ran"; exec "$at/${{0##*/}}/1/bin/${{0##*/}}" "$@"; fi
+[ "$1" = bin-paths ] && [ "$HOME" = "{self.path}" ] || {{ echo "mise ERROR not trusted" >&2; exit 1; }}
+for d in "$at"/*/*/bin; do echo "$d"; done""")
+        if not (self.path / shims / name).is_symlink():
+            self.link(f"{shims}/{name}", str(self.path / ".local/bin/mise"))
         # Ahead of any real tool, as Omarchy and mise put it.
-        self.env["PATH"] = f"{self.path / data / 'shims'}:/usr/bin:/bin"
+        self.env["PATH"] = f"{self.path / shims}:/usr/bin:/bin"
 
     def release(self, source: str, name: str, body: str, about: str = "") -> None:
         """A newer copy of a published skill."""

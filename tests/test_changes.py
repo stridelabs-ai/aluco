@@ -312,29 +312,48 @@ def test_a_trial_never_runs_a_mise_shim(source):
     assert set(shim_homes(source)) == {str(source.path)}
 
 
+@pytest.mark.parametrize("path", ["{shims}/:/usr/bin", "{linked}:/usr/bin", "{bin}"], ids=["a slash at the end", "a link to a shim", "not on PATH"])
+def test_a_mise_shim_is_known_however_it_is_found(source, path):
+    source.from_mise("npx")
+    shims = source.path / ".local/share/mise/shims"
+    source.link("linked/npx", str(shims / "npx"))
+    source.file("linked/other")
+    source.env["PATH"] = path.format(shims=shims, linked=source.path / "linked", bin=source.path / ".local/bin")
+    pre = source.run("--json", "add", "charliek/agent-skills").json
+    assert pre["left_out"] == [] and [k["skill"] for k in pre["skills"]] == ["gauntlet"]
+    assert shim_homes(source) == []
+
+
+def test_mise_shims_in_a_folder_of_their_own(source):
+    """`MISE_SHIMS_DIR` and the system's shims can be anywhere."""
+    source.from_mise("npx", "elsewhere")
+    pre = source.run("--json", "add", "charliek/agent-skills").json
+    assert pre["left_out"] == [] and shim_homes(source) == []
+
+
 def test_a_tool_mise_has_not_installed_says_so(source):
+    """Another copy further along the path isn't the one that would make the change."""
     source.from_mise("npx", installed=False)
-    source.env["PATH"] = source.env["PATH"].split(":")[0]
-    source.link(".local/bin/git", "/usr/bin/git")
-    for d in ("/usr/bin/npx", "/bin/npx", "/usr/local/bin/npx"):
-        if os.path.exists(d):
-            pytest.skip("this machine has another npx, which is used instead")
+    source.tool("other/npx", "exit 0")
+    source.env["PATH"] = source.env["PATH"].replace(":", f":{source.path}/.local/bin/other:", 1)
     pre = source.run("--json", "add", "charliek/agent-skills").json
     assert pre["empty"] and "npx comes from mise, which hasn't installed it. Try: mise install" in pre["left_out"][0]["why"]
     assert shim_homes(source) == []
 
 
-@pytest.mark.parametrize("moved_by", ["XDG_DATA_HOME", "MISE_DATA_DIR"])
-def test_mise_somewhere_else(source, moved_by):
-    """Without `--root`, mise's folder is wherever this machine's variables put it."""
-    source.from_mise("npx", "data/mise")
-    at = {"XDG_DATA_HOME": str(source.path / "data")} if moved_by == "XDG_DATA_HOME" else {"MISE_DATA_DIR": str(source.path / "data/mise")}
-    env = {**source.environment(), "HOME": str(source.path), **at}
-    env["PATH"] = f"{env['PATH'].split(':')[0]}:{source.path}/.local/bin:/usr/bin:/bin"
-    out = subprocess.run([ALUCO, "--json", "add", "charliek/agent-skills"], env=env, cwd=source.path, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=50).stdout
-    pre = json.loads(out)
-    assert pre["left_out"] == [] and [k["skill"] for k in pre["skills"]] == ["gauntlet"]
-    assert shim_homes(source) == []
+def test_a_rebuilt_cli_from_mise_is_not_an_edit(home):
+    """A shim's size and time are mise's, so they can't say whether the CLI behind it changed."""
+    home.agents()
+    home.cli("prox", "0.6.0", {"prox": "first\n"})
+    home.from_mise("prox")
+    home.releases(prox="0.6.0")
+    real = home.path / "mise/installs/prox/1/bin/prox"
+    for text in ("first", "second"):
+        home.cli("prox", "0.6.0", {"prox": f"{text}, built again\n"})
+        home.from_mise("prox")
+        subprocess.run([real, "skill", "install"], env={"HOME": str(home.path), "PATH": "/usr/bin:/bin"}, check=True, capture_output=True)
+        home.run("updates")
+        assert row(home.status(), "prox")["freshness"] == "current", text
 
 
 def test_ignoring_a_problem(home):
