@@ -144,12 +144,19 @@ pub fn Place.real_tool(p: aluco.Place, path: str) -> (str, str) needs { std.sys.
     if which_in(dirs, name) is .Some(at) { return (at, "") }
     // A shim for a tool that only some projects use goes on to the next copy, as a shell would.
     let missing = p.run(p.home, mise, ["ls", "--current", "--missing", "--json"], 10)
-    if !missing.ok || missing.out.trim() != "{}" { return ("", "$name comes from mise, which hasn't installed it. Try: mise install") }
+    if !missing.ok || lists(missing.out, name) { return ("", "$name comes from mise, which hasn't installed it. Try: mise install") }
     for d in p.search_dirs() {
         let at = std.path.join(d, name)
         if is_program(at) && mise_behind(at) is .None { return (at, "") }
     }
     ("", "$name isn't on this machine")
+}
+
+/// Whether mise's JSON list of tools has the one that `name` comes from. Each goes by its own name
+/// or its repo's, and npx is part of node.
+priv fn lists(tools: str, name: str) -> bool {
+    let tool = if name == "npx" { "node" } else { name.clone() }
+    tools.contains("\"$tool\"") || tools.contains("/$tool\"")
 }
 
 /// The folders of the tools mise has installed and would use in the home folder, or its trouble.
@@ -166,25 +173,23 @@ priv fn Place.mise_dirs(p: aluco.Place, mise: str) -> (Vec<str>, str) needs { st
     (out, "")
 }
 
-/// `search_dirs` for a trial, with the tools mise installed in place of a folder of its shims.
+/// `search_dirs` for a trial, with the tools mise installed ahead of any folder that has a shim, and
+/// in place of one that has nothing else.
 pub fn Place.trial_dirs(p: aluco.Place) -> Vec<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let out: Vec<str> = []
     for d in p.search_dirs() {
-        let .Some(mise) = only_shims(d) else { if !out.contains(d) { out.push(d.clone()) }; continue }
-        for real in p.mise_dirs(mise).0 { if !out.contains(real) { out.push(real.clone()) } }
+        let all = std.sys.Fs.list(d) catch { std.sys.IoError { .. } => [] }
+        let mise: Option<str> = .None
+        let others = all.len() == 0
+        for e in all {
+            let found: Option<str> = if e.kind is .Symlink { mise_behind(std.path.join(d, e.name)) } else { .None }
+            if found is .Some(_) { mise = found } else { others = true }
+            if others && mise is .Some(_) { break }
+        }
+        if mise is .Some(m) { for real in p.mise_dirs(m).0 { if !out.contains(real) { out.push(real.clone()) } } }
+        if others && !out.contains(d) { out.push(d.clone()) }
     }
     out
-}
-
-/// mise itself, when everything in `dir` is one of its shims.
-priv fn only_shims(dir: str) -> Option<str> needs { std.sys.Fs } {
-    let all = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => { return .None } }
-    let mise: Option<str> = .None
-    for e in all {
-        mise = mise_behind(std.path.join(dir, e.name))
-        if mise is .None { return .None }
-    }
-    mise
 }
 
 /// Variables that move an agent, an installer or a shell tool away from the home folder.

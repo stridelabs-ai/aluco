@@ -348,13 +348,34 @@ def test_a_tool_mise_cant_run_says_why(source, state, why):
 
 
 def test_a_tool_only_some_projects_take_from_mise(source):
-    """Its shim goes on to the next copy, so a trial does too."""
+    """Its shim goes on to the next copy, so a trial does too, whatever else mise is missing."""
     source.file("other/npx", source.read(".local/bin/npx"), 0o755)
     source.from_mise("npx", state="inactive")
     source.env["PATH"] = source.env["PATH"].replace(":", f":{source.path}/other:", 1)
     pre = source.run("--json", "add", "charliek/agent-skills").json
     assert pre["left_out"] == [] and [k["skill"] for k in pre["skills"]] == ["gauntlet"]
     assert shim_homes(source) == []
+
+
+@pytest.mark.parametrize("prox_from", ["its own folder", "the system"])
+def test_what_a_tool_needs_comes_from_mise_too(source, prox_from):
+    """prox runs on a helper from mise, found in a folder with other things, as the real run does.
+    An old copy of the helper sits beside the prox that its own shim goes on to."""
+    source.cli("prox", "0.6.0")
+    text = source.read(".local/bin/prox").replace("#!/bin/sh\n", "#!/bin/sh\nhelper || exit 1\n")
+    source.file("system/prox", text, 0o755)
+    source.file("system/helper", "#!/bin/sh\necho old helper >&2; exit 1\n", 0o755)
+    if prox_from == "the system":
+        source.from_mise("prox", state="inactive")
+    else:
+        source.file(".local/bin/prox", text, 0o755)
+    source.tool("helper", "exit 0")
+    source.from_mise("helper", "mixed")
+    source.file("mixed/notes.txt", "mine\n")
+    source.env["PATH"] = ":".join(str(source.path / d) for d in (".local/share/mise/shims", "mixed", "system")) + ":/usr/bin:/bin"
+    pre = source.run("--json", "change", "cli:prox").json
+    assert pre["left_out"] == [] and [k["skill"] for k in pre["skills"]] == ["prox"]
+    assert set(shim_homes(source)) <= {str(source.path)}
 
 
 def test_a_shim_a_tool_finds_by_itself_installs_nothing(source):

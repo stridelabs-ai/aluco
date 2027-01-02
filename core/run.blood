@@ -22,9 +22,7 @@ pub fn Place.run(p: aluco.Place, home: str, program: str, args: [str], seconds: 
     if home != p.home {
         let (real, trouble) = p.real_tool(found)
         if trouble != "" { return Ran { ok: false, code: 127, out: "", err: "", trouble } }
-        // What a tool needs beside it, as npx needs node, comes from the same place.
-        dirs = if real != found { [std.path.parent(real) ?? "/"] } else { [] }
-        for d in p.trial_dirs() { dirs.push(d.clone()) }
+        dirs = p.trial_dirs()
         found = real
     }
     let cmd = std.sys.command(found)

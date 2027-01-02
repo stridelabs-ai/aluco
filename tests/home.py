@@ -200,7 +200,7 @@ case "${{0##*/}}" in mise*) ;; *) echo "$HOME" >> "{self.path}/shim-ran"; exec "
 if [ {state} = broken ] || [ "$HOME" != "{self.path}" ]; then printf 'mise ERROR Config files are not trusted.\\nmise ERROR Run with --verbose\\n' >&2; exit 1; fi
 case "$1" in
   bin-paths) for d in "$at"/*/*/bin; do echo "$d"; done;;
-  ls) [ {state} = missing ] && echo '{{"{name}": [{{}}]}}' || echo '{{}}';;
+  ls) [ {state} = missing ] && echo '{{"{"node" if name == "npx" else name}": [{{}}]}}' || echo '{{"ruby": [{{}}]}}';;
 esac
 """, 0o755)
         if not (self.path / shims / name).is_symlink():
