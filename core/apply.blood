@@ -209,4 +209,16 @@ pub fn note_undone(p: aluco.Place, was: aluco.Change, only: str, undo: aluco.Cha
         if !left { c.over = true }
     }
     c.save(p) ?? ()
+    if was.undoes != "" { redone(p, was, only) }
+}
+
+/// An undo was taken back, so what it had undone is there to undo again.
+priv fn redone(p: aluco.Place, was: aluco.Change, only: str) needs { std.sys.Fs } {
+    for x in read_changes(p) {
+        if x.id != was.undoes { continue }
+        let c = x.clone()
+        for k in was.kept { if only == "" || k.of == only { c.undone.retain { s => s != k.of } } }
+        c.over = false
+        c.save(p) ?? ()
+    }
 }

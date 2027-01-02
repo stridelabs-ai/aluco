@@ -156,6 +156,8 @@ priv fn ready(pre: aluco.Preview, doing: Doing, json: bool) -> bool needs { std.
     }
     say(preview_text(pre))
     if pre.empty { return false }
+    // Someone who asked for it done, a script above all, has to hear that it wasn't.
+    if pre.read_only && doing.yes { fail Stop { message: "\n$ONLY_READS" } }
     if pre.read_only { say("\n$ONLY_READS.\n"); return false }
     if doing.yes { return true }
     agreed("\nGo ahead?", false)?

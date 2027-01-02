@@ -23,7 +23,7 @@ me "aluco status" | grep -q "No skills are installed here yet" || fail "status"
 me "mkdir -p ~/.agents/skills/deploy; printf -- '---\nname: deploy\ndescription: x\n---\n' > ~/.agents/skills/deploy/SKILL.md"
 me "aluco status" | grep -q deploy || fail "status with a skill"
 if [[ $version == *-test* ]]; then
-  me "aluco off deploy --agent codex --yes" | grep -q "only reads" || fail "a test build should only read"
+  { me "aluco off deploy --agent codex --yes" 2>&1 || true; } | grep -q "only reads" || fail "a test build should only read"
   [ ! -e $h/.codex ] || fail "a test build wrote something"
   me "aluco allow-changes" >/dev/null
 fi

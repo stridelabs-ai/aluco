@@ -193,7 +193,7 @@ def test_read_only_can_be_set_under_other_settings(rough):
     """The line goes above `[cli.prox]`. Below it, it would be about prox."""
     rough.file(".config/aluco/config.toml", "[cli.prox]\nrepo = 'a/b'\n\n[[machine]]\nname = 'x'\n")
     rough.run("allow-changes", "--stop")
-    assert "only reads" in rough.run("off", "good", "--yes").out
+    assert "only reads" in rough.run("off", "good", "--yes", code=1).err
     assert rough.start("good", "claude") == "auto"
 
 

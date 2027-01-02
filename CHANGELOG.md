@@ -41,3 +41,8 @@
   On a wide screen, a skill's switches stay near its name.
 - Switching a skill and undoing a change keep every file's permissions as they were, in a shell with
   a strict umask too.
+- A change that was stopped part way, by a power cut say, shows as not finished, and undo puts
+  everything back. What it left half written is cleared up by the next change.
+- Another machine whose login prints a greeting works. One whose SSH key changed is named as such.
+- On a machine where Aluco only reads, `--yes` fails in place of leaving as if it had worked. Undoing
+  an undo makes the first change undoable again.

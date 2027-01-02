@@ -14,6 +14,8 @@ from home import snapshot
 pytestmark = pytest.mark.skipif(not shutil.which("strace"), reason="needs strace to stop it at an exact step")
 
 STEPS = ("rename", "renameat", "renameat2", "unlink", "unlinkat", "mkdir", "mkdirat", "symlink", "symlinkat", "link", "linkat", "fchmod", "fsync", "rmdir")
+# These happen by the dozen while a change is tried out somewhere else first, so not each is cut.
+SKIP = {"mkdir": 6, "unlinkat": 4}
 
 
 def files(home):
@@ -34,21 +36,18 @@ def cut(home, step: str, at: int, *args: str) -> bool:
     return r.returncode != 0
 
 
-def every_cut(home, *args):
-    """Cuts the command short at each step in turn, always from the same home folder. Yields after
+def every_cut(home, step: str, *args):
+    """Cuts the command short at each `step` in turn, always from the same home folder. Yields after
     each cut, with the home folder as the cut left it."""
     kept = home.path.with_name("kept")
     shutil.copytree(home.path, kept, symlinks=True)
-    cuts = 0
-    for step in STEPS:
-        for at in range(1, 200):
-            shutil.rmtree(home.path)
-            shutil.copytree(kept, home.path, symlinks=True)
-            if not cut(home, step, at, *args):
-                break
-            cuts += 1
-            yield f"{step} {at}"
-    assert cuts > 2, "nothing was cut"
+    at = 1
+    while cut(home, step, at, *args):
+        yield f"{step} {at}"
+        shutil.rmtree(home.path)
+        shutil.copytree(kept, home.path, symlinks=True)
+        at += SKIP.get(step, 1)
+    assert at > 3 or step != "renameat", "nothing was cut"
 
 
 def begun(home, count: int) -> bool:
@@ -71,9 +70,9 @@ def ready(home):
     return home
 
 
-def check_cuts(home, *args):
+def check_cuts(home, step, *args):
     before = files(home)
-    for where in every_cut(home, *args):
+    for where in every_cut(home, step, *args):
         home.run("status")
         if begun(home, 0):
             home.run("undo", "--yes")
@@ -86,26 +85,30 @@ def leftovers(home):
     return [str(p) for p in home.path.rglob(".*") if ".aluco-" in p.name or ".blood-tmp-" in p.name and ".local" not in p.parts]
 
 
-def test_switching_cut_off(ready):
-    check_cuts(ready, "off", "gauntlet", "--yes")
+@pytest.mark.parametrize("step", STEPS)
+def test_switching_cut_off(ready, step):
+    check_cuts(ready, step, "off", "gauntlet", "--yes")
 
 
-def test_updating_cut_off(ready):
+@pytest.mark.parametrize("step", STEPS)
+def test_updating_cut_off(ready, step):
     ready.run("updates")
-    check_cuts(ready, "update", "--all", "--yes")
+    check_cuts(ready, step, "update", "--all", "--yes")
 
 
-def test_adding_cut_off(ready):
+@pytest.mark.parametrize("step", STEPS)
+def test_adding_cut_off(ready, step):
     ready.release("charliek/agent-skills", "fresh", "new\n")
-    check_cuts(ready, "add", "charliek/agent-skills", "fresh", "--yes")
+    check_cuts(ready, step, "add", "charliek/agent-skills", "fresh", "--yes")
 
 
-def test_undoing_cut_off(ready):
+@pytest.mark.parametrize("step", STEPS)
+def test_undoing_cut_off(ready, step):
     """Undoing again finishes it."""
     before = files(ready)
     ready.run("updates")
     ready.run("update", "--all", "--yes")
-    for where in every_cut(ready, "undo", "--yes"):
+    for where in every_cut(ready, step, "undo", "--yes"):
         ready.run("status")
         if not ready.run("--json", "history").json[-1]["over"]:
             ready.run("undo", "--yes")
@@ -156,3 +159,20 @@ def cut_second(home, at: int) -> set[str] | None:
     before = files(home)
     assert cut(home, "renameat", at, "off", "gauntlet", "--yes")
     return {k for k, v in files(home).items() if before.get(k) != v and ".blood-tmp-" not in k} if note.exists() else None
+
+
+def test_undoing_an_undo_makes_it_undoable_again(ready):
+    """One skill of several is taken back, then that is, then all of it by number."""
+    before = files(ready)
+    ready.run("updates")
+    ready.run("update", "--all", "--yes")
+    after = files(ready)
+    ready.run("undo", "1", "gauntlet", "--yes")
+    ready.run("undo", "2", "--yes")
+    assert files(ready) == after
+    ready.run("undo", "1", "--yes")
+    assert files(ready) == before
+    ready.run("undo", "4", "--yes")
+    assert files(ready) == after
+    ready.run("undo", "--yes")
+    assert files(ready) == before
