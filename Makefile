@@ -53,8 +53,8 @@ test: check lint
 functional: build
 	$(PYTEST) -n auto -m 'not window and not network' $(ARGS)
 
-# What people install, in dist/, as `make dist VERSION=0.1.0-test.1`.
-VERSION ?= 0.1.0-test.0
+# What people install, in dist/. Without a VERSION it's a test build of the one in the code.
+VERSION ?= $(shell sed -n 's/^pub const VERSION.*"\(.*\)"$$/\1/p' core/version.blood)-test.0
 dist:
 	scripts/package/stage.sh $(VERSION) build/stage
 	rm -rf dist

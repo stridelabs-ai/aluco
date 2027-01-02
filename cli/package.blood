@@ -1,7 +1,7 @@
 /// The `aluco` command.
 Package {
     name: "aluco_cli"
-    version: "0.1.0"
+    version: "0.0.1"
     entry: "aluco_cli.main"
     caps: [.Fs, .Env, .Process, .Stdio, .Tty, .Clock, .Random]
     deps: [
