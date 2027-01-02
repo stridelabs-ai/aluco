@@ -19,7 +19,7 @@ pub fn history_page(a: App, mut v: ui.View<Msg>) {
             table_row(mut v, "change ${c.id}", shares) { mut v =>
                 cell_text(mut v, "when", ago(a.now, c.at), ui.FACE_REGULAR, DIM)
                 cell_text(mut v, "what", c.title, ui.FACE_MEDIUM, INK)
-                cell_text(mut v, "state", if failed > 0 { "$failed failed" } else if c.over && c.undoes == "" { "Undone" } else { "Done" }, ui.FACE_REGULAR, if failed > 0 { RED } else { DIM })
+                cell_text(mut v, "state", if failed > 0 { "$failed failed" } else if c.over && c.undoes == "" { "Undone" } else if c.is_open() { "Not finished" } else { "Done" }, ui.FACE_REGULAR, if failed > 0 { RED } else { DIM })
                 let room = v.style(ui.Style { pad: ui.Insets.xy(10.0, 4.0) })
                 v.row("undo", ui.Box { justify: .End, style: room }) { mut v =>
                     if !c.over { small_button(mut v, "undo", "Undo", .Plain, .Look { machine: a.machine.clone(), words: ["undo", c.id.clone()] }) }
