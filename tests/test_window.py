@@ -46,15 +46,38 @@ def test_every_page_opens_and_fits_a_narrow_window(busy):
             assert [n for n in w.nodes() if n.x + n.w > 961] == [], page
 
 
-def test_a_tiling_desktop_resizes_it(busy):
-    """Hyprland and sway halve a window when a second one opens, and nobody presses anything."""
+PAGES = ["Updates", "Problems", "Installers", "Machines", "History", "Skills"]
+
+
+@pytest.mark.parametrize("width", [960, 729, 700, 500, 420])
+def test_a_tiling_desktop_resizes_it(busy, width):
+    """Hyprland and sway halve a window when a second one opens, and nobody presses anything. In
+    every width, skills keep their names and nothing runs off the side."""
+    skills = [k["name"] for k in busy.status()["skills"]]
     with Window(busy, width=1500) as w:
-        w.see("gauntlet")
-        w.ask(do="resize", x=960, y=800)
-        w.wait_for(lambda: w.find("From"), "the narrow layout")
-        assert [n for n in w.nodes() if n.x + n.w > 961] == []
+        w.see("Installed by")
+        w.ask(do="resize", x=width, y=760)
+        w.wait_for(lambda: not w.find("Installed by"), "the narrow layout")
+        for page in PAGES:
+            w.click(next(n.name for n in w.nodes() if n.name.split()[:1] == [page]))
+            w.settle()
+            assert [n for n in w.nodes() if n.x + n.w > width + 1] == [], page
+        wide = {n.name: n.w for n in w.nodes() if n.role == "button"}
+        for name in skills:
+            assert wide.get(name, 0) >= 120, f"{name} has {wide.get(name)} points"
         w.ask(do="resize", x=1500, y=800)
         w.see("Installed by")
+
+
+def test_the_smallest_grid_still_says_and_switches(busy):
+    with Window(busy, width=500) as w:
+        w.see("gauntlet")
+        assert w.find("Off in claude", within="deploy-build")
+        w.click("Auto in grok", within="discovery")
+        w.see("1 change ready.")
+
+
+def test_every_page_follows_a_resize():
     # Asking the window anything draws it again, so this can't catch a page that wouldn't have
     # done so by itself. Only `width()` does that; `vp()` doesn't.
     for f in (REPO / "window").glob("*.blood"):

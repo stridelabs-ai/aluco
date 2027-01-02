@@ -10,17 +10,21 @@ pub fn installers_page(a: App, mut v: ui.View<Msg>) {
     section(mut v, "clis-title", "Your CLIs", "Found by the marker file that each CLI leaves in the skills it installs.")
     let frame = framed(mut v)
     v.col("clis", ui.Box { style: frame }) { mut v =>
-        header_row(mut v, ["CLI", "On this machine", "Newest", "Skill written by", "Skills", "State"], CLI_SHARES)
+        // With little room, what's left is which CLI, which version, and whether it's fine.
+        let tiny = room(mut v) is .Tiny
+        let shares: Vec<ui.GridTrack> = if tiny { [.Fr(1.2), .Fr(1.0), .Fr(1.4)] } else { CLI_SHARES.to_vec() }
+        let names: Vec<str> = if tiny { ["CLI", "Here", "State"] } else { ["CLI", "On this machine", "Newest", "Skill written by", "Skills", "State"] }
+        header_row(mut v, names, shares)
         if st.installers.clis.len() == 0 { cell_text(mut v, "none", "No CLI has installed a skill here.", ui.FACE_REGULAR, DIM) }
         for i in 0..st.installers.clis.len() {
             let t = st.installers.clis[i]
             if i > 0 { rule(mut v, "line $i") }
-            table_row(mut v, t.name, CLI_SHARES) { mut v =>
+            table_row(mut v, t.name, shares) { mut v =>
                 cell_text(mut v, "name", t.name, ui.FACE_MEDIUM, INK)
                 cell_text(mut v, "here", if t.path == "" { "Not here" } else if t.version == "" { "Installed" } else { t.version.clone() }, ui.FACE_REGULAR, INK)
-                cell_text(mut v, "newest", if t.newest == "" { "Unknown" } else { t.newest.clone() }, ui.FACE_REGULAR, if t.state is .CliBehind { BLUE } else { INK })
-                cell_text(mut v, "wrote", if t.written_by == "" { "No skill yet" } else { t.written_by.clone() }, ui.FACE_REGULAR, if t.state is .BehindCli { BLUE } else { INK })
-                cell_text(mut v, "count", "${t.skills.len()}", ui.FACE_REGULAR, INK)
+                if !tiny { cell_text(mut v, "newest", if t.newest == "" { "Unknown" } else { t.newest.clone() }, ui.FACE_REGULAR, if t.state is .CliBehind { BLUE } else { INK }) }
+                if !tiny { cell_text(mut v, "wrote", if t.written_by == "" { "No skill yet" } else { t.written_by.clone() }, ui.FACE_REGULAR, if t.state is .BehindCli { BLUE } else { INK }) }
+                if !tiny { cell_text(mut v, "count", "${t.skills.len()}", ui.FACE_REGULAR, INK) }
                 let pad = v.style(ui.Style { pad: ui.Insets.xy(6.0, 6.0) })
                 v.col("state", ui.Box { style: pad }) { mut v =>
                     let (text, ink) = match t.state {
@@ -59,10 +63,11 @@ pub fn installers_page(a: App, mut v: ui.View<Msg>) {
             }
         }
         rule(mut v, "add-line")
-        let room = v.style(ui.Style { pad: ui.Insets.all(12.0) })
-        v.row("add", ui.Box { gap: 8.0, align: .Center, style: room }) { mut v =>
-            word(mut v, "label", "Add from GitHub", 13.0, ui.FACE_REGULAR, DIM)
-            text_field(mut v, "source", "owner/repo, then skill names", a.new_source, 300.0) { move text => .NewSource { text } }
+        let pad = v.style(ui.Style { pad: ui.Insets.all(12.0) })
+        v.row("add", ui.Box { gap: 8.0, align: .Center, style: pad }) { mut v =>
+            let tiny = room(mut v) is .Tiny
+            if !tiny { word(mut v, "label", "Add from GitHub", 13.0, ui.FACE_REGULAR, DIM) }
+            text_field(mut v, "source", "owner/repo, then skill names", a.new_source, if tiny { 240.0 } else { 300.0 }) { move text => .NewSource { text } }
             button(mut v, "add", "Preview", .Plain, .AddSource)
         }
     }

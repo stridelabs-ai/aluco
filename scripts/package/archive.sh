@@ -2,6 +2,8 @@
 # Packs a staged tree as the archive that install.sh takes:
 #   scripts/package/archive.sh VERSION STAGE OUT
 set -euo pipefail
+# Everyone has to be able to read what gets packed, whatever the umask of the shell this runs in.
+umask 022
 version=$1 stage=$2 out=$3
 name=aluco-$version-linux-$(uname -m)
 mkdir -p "$out"

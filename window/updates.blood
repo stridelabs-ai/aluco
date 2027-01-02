@@ -37,21 +37,28 @@ priv fn group(a: App, st: aluco.Status, mut v: ui.View<Msg>, key: str, title: st
         section(mut v, "title", title, about)
         let frame = framed(mut v)
         v.col("table", ui.Box { style: frame }) { mut v =>
-            header_row(mut v, ["", "Skill", "What we know", last.clone()], UPDATE_SHARES)
+            let small = room(mut v).is_small()
+            let shares: Vec<ui.GridTrack> = if small { [.Fixed(36.0), .Fr(1.0)] } else { UPDATE_SHARES.to_vec() }
+            if !small { header_row(mut v, ["", "Skill", "What we know", last.clone()], shares) }
             let first = true
             for k in st.skills {
                 if !want(k) { continue }
                 if !first { rule(mut v, "line ${k.name}") }
                 first = false
-                table_row(mut v, k.name, UPDATE_SHARES) { mut v =>
+                table_row(mut v, k.name, shares) { mut v =>
                     let pad = v.style(ui.Style { pad: ui.Insets { left: 12.0, top: 9.0, right: 0.0, bottom: 0.0 } })
                     v.col("tick", ui.Box { style: pad }) { mut v => if can_update(k) { tick(mut v, "Include ${k.name}", a.ticked("update:${k.name}", starts_ticked(k)), .Toggle { step: "update:${k.name}" }) } }
-                    let name = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(rgb(INK)), hover_color: .Some(rgb(BLUE)), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(12.0, 7.0) })
-                    v.button_box("open", k.name, .Fill, .Hug, name, .Open { skill: k.name.clone() })
-                    cell_text(mut v, "why", "${k.detail}${if k.third_party && k.freshness is .Update { ". Third-party, so read it first" } else { "" }}", ui.FACE_REGULAR, DIM)
-                    if last == "" { cell_text(mut v, "state", fresh_word(k), ui.FACE_REGULAR, fresh_color(k.freshness)) } else { cell_text(mut v, "runs", if k.runs == "" { "Upgrade ${k.source} yourself" } else { k.runs.clone() }, ui.FACE_MONO, INK) }
+                    if small { v.col("words", ui.Box {}) { mut v => update_words(k, last, mut v) } } else { update_words(k, last, mut v) }
                 }
             }
         }
     }
+}
+
+/// The skill, what's known about it, and what would update it: three columns, or three lines.
+priv fn update_words(k: aluco.Skill, last: str, mut v: ui.View<Msg>) {
+    let name = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(rgb(INK)), hover_color: .Some(rgb(BLUE)), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(12.0, 7.0) })
+    v.button_box("open", k.name, .Fill, .Hug, name, .Open { skill: k.name.clone() })
+    cell_text(mut v, "why", "${k.detail}${if k.third_party && k.freshness is .Update { ". Third-party, so read it first" } else { "" }}", ui.FACE_REGULAR, DIM)
+    if last == "" { cell_text(mut v, "state", fresh_word(k), ui.FACE_REGULAR, fresh_color(k.freshness)) } else { cell_text(mut v, "runs", if k.runs == "" { "Upgrade ${k.source} yourself" } else { k.runs.clone() }, ui.FACE_MONO, INK) }
 }

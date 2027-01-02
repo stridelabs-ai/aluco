@@ -73,7 +73,8 @@ jobs:
         with:
           version: "0.13.5"
       - run: scripts/setup/linux-packages.sh window
-      - run: scripts/setup/wgpu.sh
+      # Some shells let nobody else read new files, and sudo keeps that.
+      - run: umask 077 && scripts/setup/wgpu.sh
       - run: make setup
       - run: xvfb-run -a make window
       - run: make pictures
@@ -105,9 +106,9 @@ jobs:
       - run: scripts/setup/wgpu.sh
       - run: scripts/setup/blood.sh && echo "$PWD/.tools/blood" >> "$GITHUB_PATH"
       - run: scripts/setup/nfpm.sh
-      - run: scripts/package/stage.sh "$VERSION" build/stage
+      - run: umask 077 && scripts/package/stage.sh "$VERSION" build/stage
       - run: scripts/package/archive.sh "$VERSION" build/stage dist/test
-      - run: scripts/package/packages.sh "$VERSION" build/stage dist/packages
+      - run: umask 077 && scripts/package/packages.sh "$VERSION" build/stage dist/packages
       - run: cp docs/test-build.md dist/test/
       - run: scripts/package/try-install.sh dist/test "$VERSION" ubuntu:24.04
       - run: cp dist/test/install.sh dist/packages/ && scripts/package/try-package.sh dist/packages ubuntu:24.04

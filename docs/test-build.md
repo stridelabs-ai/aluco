@@ -16,7 +16,8 @@ sh ~/aluco-test/install.sh
 On an arm64 machine, use `aluco-test-aarch64`. Run the same three lines again for a newer build.
 
 It goes in `~/.local/share/aluco`, with a link in `~/.local/bin`. **It starts out only reading.** It
-shows you every change it would make, and makes none until you run `aluco allow-changes`.
+shows you every change it would make, and makes none until you run `aluco allow-changes`. A build you
+made from a clone doesn't start that way: it asks before each change, and then makes it.
 
 ## What to try
 
