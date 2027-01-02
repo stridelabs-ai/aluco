@@ -140,3 +140,56 @@ test "a change that ends after someone left doesn't show as another one's result
     says(mut a, .Apply, "build-box", std.json.encode(aluco.Change { id: "1" }))
     assert a.review is .Some(r) && r.done.is_none() && r.machine == ""
 }
+
+test "an old answer doesn't take back a switch pressed since" {
+    let a = sample()
+    a.update(.Check)
+    let _ = start(mut a)
+    a.update(.Changed { machine: "" })
+    let _ = start(mut a)
+    says(mut a, .Status, "", now_off())
+    a.update(.Press { skill: "deploy", agent: "codex" })
+    says(mut a, .Check, "", std.json.encode(sample().status ?? aluco.Status {}))
+    assert a.flipped("deploy", "codex") == .Some(true)
+}
+
+test "opening a page twice reads it once at a time" {
+    let a = sample()
+    a.update(.Go { page: .History })
+    let _ = start(mut a)
+    a.update(.Go { page: .History })
+    assert a.asks.len() == 0
+    says(mut a, .History, "", "[]")
+    assert start(mut a) == [Running { goal: .History }]
+}
+
+test "comparing with another machine never shows the last one's differences" {
+    let a = sample()
+    a.update(.Beside { machine: "old-box" })
+    a.update(.Beside { machine: "build-box" })
+    assert a.asks.len() == 1 && a.asks[0].args.contains("build-box")
+    let _ = start(mut a)
+    a.update(.Beside { machine: "new-box" })
+    says(mut a, .Compare, "", "[]")
+    assert a.differences.is_none()
+    assert a.asks.len() == 1 && a.asks[0].args.contains("new-box")
+}
+
+test "a finished change clears its own ticks and no others" {
+    let a = sample()
+    a.update(.Toggle { step: "off:codex:deploy" })
+    a.update(.Toggle { step: "update:shed" })
+    going(mut a, "")
+    says(mut a, .Apply, "", std.json.encode(aluco.Change { id: "1" }))
+    assert a.ticks == ["update:shed"]
+}
+
+test "a change on a machine you left doesn't clear ticks made here" {
+    let a = sample()
+    a.update(.Switch { machine: "build-box" })
+    going(mut a, "build-box")
+    a.update(.Switch { machine: "" })
+    a.update(.Toggle { step: "off:codex:deploy" })
+    says(mut a, .Apply, "build-box", std.json.encode(aluco.Change { id: "1" }))
+    assert a.ticks == ["off:codex:deploy"]
+}
