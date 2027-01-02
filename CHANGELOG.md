@@ -35,3 +35,7 @@
 - Adding and updating skills works with an `npx` or a CLI that came from mise. Trying it first no
   longer downloads the tool again each time, and never installs anything.
 - The install script works where nothing in `/tmp` may run, and recovers from a run that was cut off.
+- Keeps every note in a settings file. Turning a skill back on, undo and removing a machine took out
+  notes on the lines after Aluco's own, when nothing else followed.
+- `aluco app` says so when there's no desktop to open on, and `aluco -m NAME app` opens on that machine.
+  On a wide screen, a skill's switches stay near its name.

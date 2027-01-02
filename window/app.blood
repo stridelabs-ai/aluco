@@ -128,8 +128,8 @@ pub struct App {
     pub control: bool = false
 }
 
-pub fn App.start(sandbox: str) -> App {
-    let a = App { sandbox: sandbox.clone() }
+pub fn App.start(sandbox: str, machine: str) -> App {
+    let a = App { sandbox: sandbox.clone(), machine: machine.clone() }
     a.ask(["status"], .Status)
     a.ask(["machines"], .Machines)
     a

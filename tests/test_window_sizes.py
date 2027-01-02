@@ -6,9 +6,9 @@ import time
 
 import pytest
 
-from window import Window
+from window import WINDOW, Window
 
-pytestmark = pytest.mark.window
+pytestmark = [pytest.mark.window, pytest.mark.skipif(not WINDOW.exists(), reason="the window isn't built")]
 
 
 @pytest.fixture

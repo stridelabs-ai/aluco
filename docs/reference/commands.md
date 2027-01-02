@@ -12,8 +12,8 @@
 | `-h`, `--help` | Print help |
 | `-V`, `--version` | Print the version |
 
-`-m` works with every command that reads or changes skills, and with `history`, `undo`, `ignore` and
-`allow-changes`. The others are about this machine only.
+`-m` works with every command that reads or changes skills, and with `history`, `undo`, `ignore`,
+`allow-changes` and `app`. The others are about this machine only.
 
 ## Look
 
@@ -23,7 +23,7 @@
 | `aluco problems` | What behaves differently between agents, or can't work. `--all` includes the ones you ignored |
 | `aluco updates` | Looks for newer copies and lists what's behind. `--last` shows the last answer |
 | `aluco history` | The changes of the last 30 days |
-| `aluco app` | Opens the window |
+| `aluco app` | Opens the window. With `-m`, on that machine. Without a desktop, as over SSH, it says so |
 
 ## Change
 

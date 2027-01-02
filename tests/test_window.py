@@ -279,7 +279,7 @@ def test_the_command_opens_it(busy, tmp_path):
     """`aluco app` starts the window by itself and comes back."""
     if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         pytest.skip("needs a display")
-    busy.env |= {k: os.environ[k] for k in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR") if k in os.environ}
+    busy.env |= {k: os.environ[k] for k in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XAUTHORITY", "VK_ICD_FILENAMES", "LD_LIBRARY_PATH") if k in os.environ}
     busy.run("app")
     found = subprocess.run(["pgrep", "-f", f"aluco-window --root {busy.path}"], capture_output=True, text=True).stdout.split()
     assert found

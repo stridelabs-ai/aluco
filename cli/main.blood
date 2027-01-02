@@ -38,7 +38,7 @@ priv enum Verb {
     Off {
         @cli.Command(positional: true, value_name: "SKILL", help: "The skills to turn off")
         skills: Vec<str>,
-        @cli.Command(short: "a", value_name: "AGENT", help: "claude, codex, agy or grok. Without it, every agent that has them on")
+        @cli.Command(short: "a", value_name: "AGENT", help: "claude, codex, agy, grok or craze. Without it, every agent that has them on")
         agent: Vec<str>,
         doing: Doing,
     },
@@ -46,7 +46,7 @@ priv enum Verb {
     On {
         @cli.Command(positional: true, value_name: "SKILL", help: "The skills to turn on")
         skills: Vec<str>,
-        @cli.Command(short: "a", value_name: "AGENT", help: "claude, codex, agy or grok. Without it, every agent that has them off")
+        @cli.Command(short: "a", value_name: "AGENT", help: "claude, codex, agy, grok or craze. Without it, every agent that has them off")
         agent: Vec<str>,
         doing: Doing,
     },
@@ -174,7 +174,10 @@ priv fn config(p: aluco.Place) -> aluco.Config needs { std.sys.Fs } fails { Stop
 priv fn run(a: Args) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Random } fails { Stop } {
     let p = place(a.everywhere.root)?
     let json = a.everywhere.json
-    if a.verb is .App { open_window(p)?; return }
+    if a.verb is .App {
+        open_window(p, match a.everywhere.machine { .Some(name) => the_peer(config(p)?, name)?.name.clone(), .None => "" })?
+        return
+    }
     let cfg = config(p)?
     let peer: Option<aluco.Peer> = match a.everywhere.machine { .Some(name) => .Some(the_peer(cfg, name)?), .None => .None }
     if change(p, cfg, peer, a)? { return }
@@ -255,13 +258,15 @@ priv fn read_script(path: str) -> str needs { std.sys.Fs } fails { Stop } {
     std.text.from_utf8_lossy((std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail Stop { message: "The install script couldn't be read" } }).view_of())
 }
 
-/// Starts the window on its own and comes straight back. The window asks the desktop for a title
-/// bar, which GNOME on Wayland doesn't draw, so there it runs through X11.
-priv fn open_window(p: aluco.Place) needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Stop } {
+/// Starts the window on its own, on one machine or on this one when `machine` is empty, and comes
+/// back once it stays open. The window asks the desktop for a title bar, which GNOME on Wayland
+/// doesn't draw, so there it runs through X11.
+priv fn open_window(p: aluco.Place, machine: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Stop } {
     let beside = std.path.join(std.path.parent(std.sys.Process.self_path() ?? "") ?? "", "aluco-window")
     let _ = std.sys.Fs.stat(beside) catch { std.sys.IoError { .. } => fail Stop { message: "The window isn't installed here, only the command" } }
     let cmd = std.sys.command(beside)
     if p.sandbox { cmd.args.push("--root"); cmd.args.push(p.home.clone()) }
+    if machine != "" { cmd.args.push("--machine"); cmd.args.push(machine.clone()) }
     let x11 = (std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "").lower().contains("gnome") && std.sys.Env.var_non_empty("DISPLAY").is_some()
     let env: Vec<str> = []
     for (k, v) in std.sys.Env.vars() {
@@ -276,6 +281,13 @@ priv fn open_window(p: aluco.Place) needs { std.sys.Fs, std.sys.Env, std.sys.Pro
     how.stdout = .Null
     how.stderr = .File { path: std.path.join(p.state, "window.log") }
     let child = try { std.sys.spawn_io(cmd, how)? } catch { std.sys.IoError { kind, .. } => fail Stop { message: "The window couldn't start: ${kind.message()}" } }
+    // One that can't open is gone at once. Nobody would know, since this comes back either way.
+    let gone = child.wait_within(700_000_000) catch { std.sys.IoError { .. } => .None }
+    if gone is .Some(e) {
+        let _ = (move child).close_exit() ?? std.sys.Exit.Unknown
+        if e is .Code { code: 3 } { fail Stop { message: "There's no desktop here to open the window on. Over SSH, use the commands, or open it at your own machine with: aluco -m NAME app" } }
+        fail Stop { message: "The window closed right away. ${p.short(std.path.join(p.state, "window.log"))} says why" }
+    }
     let done = (move child).detach()
     match move done {
         .Ok { value: _ } => {}

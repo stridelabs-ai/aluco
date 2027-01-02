@@ -16,6 +16,8 @@ priv struct Options {
     root: str = ""
     command: str = ""
     control: str = ""
+    /// The machine to start on, or this one when it's empty.
+    machine: str = ""
     width: f32 = 1180.0
     height: f32 = 820.0
     headless: bool = false
@@ -34,6 +36,7 @@ priv fn read_options() -> Options needs { std.sys.Env } fails { BadOption } {
         if name == "--root" { o.root = value }
         else if name == "--command" { o.command = value }
         else if name == "--control" { o.control = value }
+        else if name == "--machine" { o.machine = value }
         else if name == "--width" { o.width = (std.num.parse_u64(value) ?? 1180).to_f32() }
         else if name == "--height" { o.height = (std.num.parse_u64(value) ?? 820).to_f32() }
         else { fail BadOption { message: "aluco-window doesn't know $name" } }
@@ -69,7 +72,7 @@ priv fn own_font(weight: str) -> str needs { std.sys.Fs, std.sys.Process } {
 priv fn seconds() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000_000 }
 
 priv fn open(o: Options) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Stdio } {
-    let app = App.start(o.root)
+    let app = App.start(o.root, o.machine)
     app.now = seconds()
     let r = if o.headless { ui.app.Runner.open_headless<Win, Msg>() } else { ui.app.Runner.open<Win, Msg>() }
     defer r.close()
@@ -88,6 +91,7 @@ priv fn open(o: Options) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Proces
     let jobs: Vec<Job> = []
     let title = if o.root == "" { "Aluco" } else { "Aluco, on a test machine" }
     let socket: i32 = if listener is .Some(l) { l.borrow().raw_fd() } else { -1 }
+    let no_desktop = false
     while r.next(mut app,
         { s, mut sh =>
             sh.window(.Main, title, o.width, o.height)
@@ -101,6 +105,8 @@ priv fn open(o: Options) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Proces
             s.update(move msg)
             if s.quit { cmds.quit() }
         }) {
+        // It would try again for ever, and nobody sees that.
+        if r.has_open_error(.Main) { no_desktop = true; break }
         app.now = seconds()
         start_jobs(mut app, mut jobs, o)
         if read_jobs(mut app, mut jobs) { r.invalidate_all() }
@@ -115,7 +121,7 @@ priv fn open(o: Options) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Proces
     }
     for j in move jobs { let _ = (move j.child).close_exit() ?? std.sys.Exit.Unknown }
     if move listener is .Some(l) { let _ = std.sys.Fs.close(move l) ?? () }
-    0
+    if no_desktop { 3 } else { 0 }
 }
 
 priv fn start_jobs(mut a: App, mut jobs: Vec<Job>, o: Options) needs { std.sys.Process } {
