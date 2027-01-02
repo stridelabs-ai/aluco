@@ -3,6 +3,7 @@ people asking at once."""
 
 from __future__ import annotations
 
+import contextlib
 import os
 import signal
 import subprocess
@@ -50,7 +51,9 @@ def drop(server):
         found |= more
     assert len(found) > 1, "there was no connection to drop"
     for p in found - {server.running[-1].pid}:
-        os.kill(p, signal.SIGKILL)
+        # Ending one can end the next before its turn comes.
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(p, signal.SIGKILL)
 
 
 def until(what, seconds=20):
