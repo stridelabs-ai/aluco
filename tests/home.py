@@ -183,6 +183,23 @@ class Home:
         }
         self.file(".local/bin/npx", FAKE_NPX.read_text().replace("SETUP: dict = {}", f"SETUP: dict = {setup!r}"), 0o755)
 
+    def npx_from_mise(self, data: str = ".local/share/mise", config: str = ".config/mise") -> None:
+        """Moves the stand-in `npx` behind a shim like mise's, which runs a tool only when it finds
+        both mise's settings and its installed tools. The real one downloads the tool again."""
+        real = self.path / data / "installs/node/26/bin/npx"
+        real.parent.mkdir(parents=True)
+        (self.path / ".local/bin/npx").rename(real)
+        self.file(f"{config}/config.toml", '[tools]\nnode = "26"\n')
+        self.file(f"{data}/shims/npx", """#!/bin/sh
+config="${MISE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/mise}/config.toml"
+tool="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/installs/node/26/bin/npx"
+[ -f "$config" ] || { echo "mise ERROR No version is set for shim: npx" >&2; exit 1; }
+[ -x "$tool" ] || { echo "mise would download node again" >&2; exit 1; }
+exec "$tool" "$@"
+""", 0o755)
+        # Ahead of any real npx, as Omarchy and mise put it.
+        self.env["PATH"] = f"{self.path / data / 'shims'}:/usr/bin:/bin"
+
     def release(self, source: str, name: str, body: str, about: str = "") -> None:
         """A newer copy of a published skill."""
         repo = self.bait.parent / "github" / source

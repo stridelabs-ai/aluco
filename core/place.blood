@@ -21,6 +21,9 @@ pub struct Place {
     /// Saved copies, history and the last check.
     pub state: str
     pub config: str
+    /// mise's settings and the tools it installed. Its shims need both to run anything.
+    pub mise_config: str
+    pub mise_data: str
 }
 
 priv fn under(home: str, rest: str) -> str { std.path.join(home, rest) }
@@ -39,6 +42,8 @@ pub fn Place.at(home: str, sandbox: bool) -> aluco.Place {
         npx_lock: under(home, ".agents/.skill-lock.json")
         state: under(home, ".local/state/aluco")
         config: under(home, ".config/aluco")
+        mise_config: under(home, ".config/mise")
+        mise_data: under(home, ".local/share/mise")
     }
 }
 
@@ -71,7 +76,13 @@ pub fn Place.find(root: Option<str>) -> aluco.Place needs { std.sys.Env, std.sys
         // npx skills keeps its record there too, when this is set.
         p.npx_lock = std.path.join(d, "skills/.skill-lock.json")
     }
-    if std.sys.Env.var_non_empty("XDG_CONFIG_HOME") is .Some(d) { p.config = std.path.join(d, "aluco") }
+    if std.sys.Env.var_non_empty("XDG_CONFIG_HOME") is .Some(d) {
+        p.config = std.path.join(d, "aluco")
+        p.mise_config = std.path.join(d, "mise")
+    }
+    if std.sys.Env.var_non_empty("XDG_DATA_HOME") is .Some(d) { p.mise_data = std.path.join(d, "mise") }
+    if std.sys.Env.var_non_empty("MISE_CONFIG_DIR") is .Some(d) { p.mise_config = d.clone() }
+    if std.sys.Env.var_non_empty("MISE_DATA_DIR") is .Some(d) { p.mise_data = d.clone() }
     p
 }
 
@@ -94,7 +105,7 @@ pub fn Place.long(p: aluco.Place, path: str) -> str {
 pub fn Place.tool_dirs(p: aluco.Place) -> Vec<str> {
     [
         under(p.home, ".local/bin"),
-        under(p.home, ".local/share/mise/shims"),
+        std.path.join(p.mise_data, "shims"),
         under(p.home, ".bun/bin"),
         under(p.home, ".cargo/bin"),
         under(p.home, "go/bin"),
@@ -120,10 +131,11 @@ pub fn Place.search_path(p: aluco.Place) -> str needs { std.sys.Env } {
 }
 
 /// Variables that move an agent, an installer or a shell tool away from the home folder.
-priv const HOME_MOVERS: [str; 16] = [
+priv const HOME_MOVERS: [str; 20] = [
     "HOME", "PATH", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "GEMINI_HOME",
     "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "ALUCO_ROOT",
     "NPM_CONFIG_USERCONFIG", "npm_config_userconfig", "NPM_CONFIG_PREFIX", "SSH_AUTH_SOCK", "GIT_CONFIG_GLOBAL",
+    "MISE_CONFIG_DIR", "MISE_DATA_DIR", "MISE_STATE_DIR", "MISE_CACHE_DIR",
 ]
 
 priv fn is_home_mover(name: str) -> bool {
@@ -145,8 +157,13 @@ pub fn Place.child_env(p: aluco.Place, home: str) -> Vec<str> needs { std.sys.En
     // Git asks for nothing here. A private repo it can't read is reported, not waited for.
     out.push("GIT_TERMINAL_PROMPT=0")
     out.push("GIT_ASKPASS=true")
-    // A trial home would otherwise download npx's packages again each time.
-    if home != p.home { out.push("npm_config_cache=${under(p.home, ".npm")}") }
+    if home != p.home {
+        // A trial home would otherwise download npx's packages again each time.
+        out.push("npm_config_cache=${under(p.home, ".npm")}")
+        // And mise's shims would find no tools below it, and download those again too.
+        out.push("MISE_CONFIG_DIR=${p.mise_config}")
+        out.push("MISE_DATA_DIR=${p.mise_data}")
+    }
     out.push("HOME=$home")
     out.push("PATH=${p.search_path()}")
     out

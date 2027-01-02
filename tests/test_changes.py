@@ -5,10 +5,11 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 
 import pytest
 
-from home import AGENTS, cell, row, snapshot
+from home import AGENTS, ALUCO, cell, git, row, snapshot
 
 SETTINGS = {
     ".claude/settings.json": '{\n  // mine\n  "model": "opus",\n  "skillOverrides": {\n    "other": "user-invocable-only"\n  }\n}\n',
@@ -278,6 +279,41 @@ def test_add_from_a_repo_and_from_a_cli(home):
     assert set(left) - set(before) <= {".agents/.skill-lock.json"}
     go(home, "add", "charliek/agent-skills")
     assert {k["name"] for k in home.status()["skills"]} == {"seed", "gauntlet", "html"}
+
+
+@pytest.fixture
+def source(home):
+    """A repo with one skill to add, and nothing here yet."""
+    home.agents()
+    home.npx()
+    repo = home.bait.parent / "github/charliek/agent-skills"
+    repo.mkdir(parents=True)
+    git(repo, "init", "-q")
+    home.release("charliek/agent-skills", "gauntlet", "new\n")
+    return home
+
+
+def test_add_with_npx_from_mise(source):
+    """A trial moves the home folder, and mise's shims must still find the tools in yours."""
+    source.npx_from_mise()
+    pre = source.run("--json", "add", "charliek/agent-skills").json
+    assert pre["left_out"] == [] and [k["skill"] for k in pre["skills"]] == ["gauntlet"]
+    go(source, "add", "charliek/agent-skills")
+    assert source.start("gauntlet", "claude") == "auto"
+
+
+@pytest.mark.parametrize("moved_by", ["XDG_DATA_HOME", "MISE_DATA_DIR"])
+def test_add_with_mise_somewhere_else(source, moved_by):
+    """Without `--root`, mise's folders are wherever this machine's variables put them."""
+    source.npx_from_mise("data/mise", "settings/mise")
+    at = {
+        "XDG_DATA_HOME": {"XDG_DATA_HOME": str(source.path / "data"), "XDG_CONFIG_HOME": str(source.path / "settings")},
+        "MISE_DATA_DIR": {"MISE_DATA_DIR": str(source.path / "data/mise"), "MISE_CONFIG_DIR": str(source.path / "settings/mise")},
+    }[moved_by]
+    env = {**source.environment(), "HOME": str(source.path), **at}
+    out = subprocess.run([ALUCO, "--json", "add", "charliek/agent-skills"], env=env, cwd=source.path, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=50).stdout
+    pre = json.loads(out)
+    assert pre["left_out"] == [] and [k["skill"] for k in pre["skills"]] == ["gauntlet"]
 
 
 def test_ignoring_a_problem(home):
