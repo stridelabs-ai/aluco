@@ -29,3 +29,5 @@
 - Works in a narrow window, down to about 420 points: the page list moves to the top, tables stack, and
   skills always keep their names.
 - The setup script for the graphics library works in a shell that lets nobody else read new files.
+- Says so when a line in Aluco's own settings is wrong, in place of passing over it. Stays fast with a
+  skill that holds something huge. No longer takes parcel's server tags for releases of its command.
