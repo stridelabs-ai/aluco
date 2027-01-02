@@ -118,6 +118,10 @@ def test_the_lines_for_a_cli_it_does_not_know_can_be_pasted(home, name):
     shown = home.run("add", "--cli", name).out
     lines = [x.strip() for x in shown.splitlines() if x.strip().startswith(("[cli.", "repo ="))]
     assert len(lines) == 2, shown
+    home.skill(name, cli=(name, "1.4.0"))
+    home.run("updates")
+    assert lines[0] in cli(home, name)["detail"]
     f.write_text(f.read_text() + "\n".join(lines).replace("OWNER/REPO", "an-org/tool") + "\n")
-    home.run("add", "--cli", name, "--yes")
-    assert cli(home, name)["skills"] == [name]
+    assert "doesn't know" not in home.run("add", "--cli", name, "--yes").out
+    home.run("updates")
+    assert "doesn't know" not in cli(home, name)["detail"]
