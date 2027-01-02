@@ -76,6 +76,16 @@ priv fn trouble_line(a: App, mut v: ui.View<Msg>) {
     }
 }
 
+/// What a page says while there are no facts to show: they're on their way, or couldn't be read.
+pub fn no_facts(a: App, mut v: ui.View<Msg>) {
+    let who = if a.machine == "" { "this machine" } else { a.machine.clone() }
+    if a.is_busy(.Status) || a.is_busy(.Check) { para(mut v, "wait", "Reading $who…", 13.0, DIM); return }
+    v.row("unread", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        word(mut v, "text", if a.machine == "" { "This machine couldn't be read." } else { "$who couldn't be read." }, 13.0, ui.FACE_REGULAR, DIM)
+        small_button(mut v, "again", "Try again", .Plain, .Reload)
+    }
+}
+
 /// Says that what's on show is a memory, and how old.
 priv fn kept_line(st: aluco.Status, now: i64, mut v: ui.View<Msg>) {
     let look = v.style(ui.Style { radius: 8.0, border_w: 1.0, border: .Some(rgb(AMBER)), bg: .Some(rgb(PANEL)), pad: ui.Insets.xy(14.0, 10.0) })

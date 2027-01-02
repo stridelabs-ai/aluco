@@ -26,8 +26,7 @@ made from a clone doesn't start that way: it asks before each change, and then m
 2. **`aluco app`**. Does the window open, and is the text sharp? Try it beside another window, at
    half the screen.
 3. **`aluco problems`**. Is each one real, and would you fix it that way?
-4. **Your own skills:** put `mine = ["your-github-name"]` in `~/.config/aluco/config.toml`, and they
-   stop counting as third-party.
+4. **Your own skills:** run `aluco mine add your-github-name`, and they stop counting as third-party.
 5. **Your skills on a machine that lacks them:** `aluco add OWNER/REPO` takes every skill in a
    GitHub repo, and `aluco add --cli NAME` those that come with a CLI of yours. Both show what they'd
    write first, and make every agent here find them.

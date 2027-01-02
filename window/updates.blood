@@ -15,7 +15,7 @@ pub fn updates_page(a: App, mut v: ui.View<Msg>) {
         let n = words.len() - 1
         if n > 0 { button(mut v, "review", if n == 1 { "Review 1 update" } else { "Review $n updates" }, .Main, .Look { machine: a.machine.clone(), words }) }
     }
-    let .Some(st) = a.status else { return }
+    let .Some(st) = a.status else { no_facts(a, mut v); return }
     group(a, st, mut v, "github", "Newer on GitHub", "npx skills compares its saved fingerprint of the folder with GitHub.", "Runs") { k => k.freshness is .Update }
     group(a, st, mut v, "marker", "Behind the CLI that installed it", "The skill's marker names the CLI version that wrote it.", "Runs") { k => k.freshness is .BehindCli }
     group(a, st, mut v, "cli", "The CLI itself is behind", "Its skill can only be as new as the CLI, so upgrade that first, in a terminal.", "Runs") { k => k.freshness is .CliBehind }

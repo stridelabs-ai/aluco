@@ -56,11 +56,11 @@ old-notes  No marker and no npx record, so nothing says where it came from
 
 This looks things up and changes nothing. [Updates and undo](../guides/updates.md) has the rest.
 
-Skills count as third-party until you say whose are yours. Put your GitHub name in
-`~/.config/aluco/config.toml`:
+Skills count as third-party until you say whose are yours. Give your GitHub name, and any
+organization you publish skills from:
 
-```toml
-mine = ["your-name"]
+```sh
+aluco mine add your-name
 ```
 
 ## Find problems

@@ -93,6 +93,11 @@ priv enum Verb {
         @cli.Command(help: "Show it again")
         undo: bool,
     },
+    @cli.Command(help: "GitHub owners whose skills are yours, not third-party: list them, or add OWNER, remove OWNER")
+    Mine {
+        @cli.Command(positional: true, value_name: "WORDS", help: "add OWNER or remove OWNER, and more owners if you like. Nothing lists them")
+        words: Vec<str>,
+    },
     @cli.Command(help: "Several changes at once, each in its short form, such as off:codex:deploy")
     Change {
         @cli.Command(positional: true, value_name: "STEP", help: "off:AGENT:SKILL, on:AGENT:SKILL, update:SKILL, add:SKILL:OWNER/REPO, cli:NAME, share:SKILL or unlink:PATH")
@@ -198,6 +203,12 @@ priv fn run(a: Args) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.S
             kept(try aluco.config_list(p, "ignore", id, !undo))?
             say_done(json, if undo { "$id is shown again" } else { "$id is hidden. Show it again with: aluco ignore $id --undo" })
         }
+        .Mine { words } => {
+            let owners = owners_in(words)?
+            if owners.len() == 0 { say(if json { "${std.json.encode(cfg.mine)}\n" } else { mine_text(cfg.mine) }); return }
+            kept(try aluco.set_mine(p, owners, words[0] == "add"))?
+            say_done(json, mine_done(words[0] == "add", owners, ""))
+        }
         .History => { let all = aluco.read_changes(p); say(if json { "${std.json.encode(all)}\n" } else { history_text(all, now()) }) }
         .Machines { words, yes } => machines(p, cfg, words, yes, json)?
         .Compare { name, back, keep, unkeep } => {
@@ -229,6 +240,25 @@ priv fn run(a: Args) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.S
         }
         _ => {}
     }
+}
+
+/// The owners after `add` or `remove`. None at all when the list is what's wanted.
+pub fn owners_in(words: Vec<str>) -> Vec<str> fails { Stop } {
+    let verb = words.get_cloned(0) ?? { return [] }
+    if verb != "add" && verb != "remove" { fail Stop { message: "aluco mine takes add or remove, not $verb. For example: aluco mine add your-name", code: 2 } }
+    if words.len() == 1 { fail Stop { message: "Whose skills? For example: aluco mine $verb your-name", code: 2 } }
+    words[1..words.len()].to_vec()
+}
+
+pub fn mine_text(mine: Vec<str>) -> str {
+    if mine.len() == 0 { return "No GitHub owner counts as you yet, so every skill from npx is third-party.\nAdd one with: aluco mine add OWNER\n" }
+    "${std.text.join(mine, "\n")}\n"
+}
+
+/// `at` is the other machine it's about, or "" for this one.
+pub fn mine_done(add: bool, owners: Vec<str>, at: str) -> str {
+    let there = if at == "" { "" } else { " on $at" }
+    "Skills from ${std.text.join(owners, ", ")} ${if add { "count as yours" } else { "are third-party" }}$there now"
 }
 
 /// Turns a settings edit that didn't work into something to tell the person.

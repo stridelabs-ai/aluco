@@ -48,3 +48,7 @@
   an undo makes the first change undoable again.
 - The window shows a change as soon as it's made. Leaving its page by the page list, without pressing
   Close, used to keep the old skills on show.
+- `aluco mine add OWNER` says whose skills are yours, so they don't count as third-party. Until now that
+  took an edit to the settings file.
+- When a machine can't be read, the window says so on every page and offers to try again. It used to
+  keep saying that it was reading.

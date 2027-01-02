@@ -13,7 +13,7 @@
 | `-V`, `--version` | Print the version |
 
 `-m` works with every command that reads or changes skills, and with `history`, `undo`, `ignore`,
-`allow-changes` and `app`. The others are about this machine only.
+`mine`, `allow-changes` and `app`. The others are about this machine only.
 
 ## Look
 
@@ -83,6 +83,9 @@ difference that's there on purpose.
 | Command | What it does |
 | --- | --- |
 | `aluco ignore ID` | Stops showing one problem. `--undo` shows it again |
+| `aluco mine` | Lists the GitHub owners whose skills are yours, so they don't count as third-party |
+| `aluco mine add OWNER...` | Adds to that list |
+| `aluco mine remove OWNER...` | Takes them off it |
 | `aluco allow-changes` | Lets Aluco change things here. `--stop` makes it only read |
 
 ## Aluco itself

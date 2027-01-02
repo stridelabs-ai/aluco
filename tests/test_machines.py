@@ -145,3 +145,13 @@ def test_settings_keep_comments(home):
     text = home.read(".config/aluco/config.toml")
     assert text.startswith('# mine\nmine = ["charliek"] # me\n') and "a-box" not in text and "b-box" in text
     assert json.loads(home.run("--json", "machines", "remove", "a-box", code=1).out)["error"] == "No machine is called a-box"
+
+
+def test_saying_whose_skills_are_yours_there(home, server):
+    far = server.add("build-box")
+    home.run("machines", "add", "build-box")
+    assert "on build-box" in home.run("-m", "build-box", "mine", "add", "charliek").out
+    assert home.run("--json", "-m", "build-box", "mine").json == ["charliek"]
+    assert home.run("--json", "mine").json == []
+    assert 'mine = ["charliek"]' in far.read(".config/aluco/config.toml")
+    assert "before the slash" in home.run("-m", "build-box", "mine", "add", "a/b", code=1).err
