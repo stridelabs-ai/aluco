@@ -39,3 +39,5 @@
   notes on the lines after Aluco's own, when nothing else followed.
 - `aluco app` says so when there's no desktop to open on, and `aluco -m NAME app` opens on that machine.
   On a wide screen, a skill's switches stay near its name.
+- Switching a skill and undoing a change keep every file's permissions as they were, in a shell with
+  a strict umask too.

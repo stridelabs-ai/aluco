@@ -90,6 +90,7 @@ def test_a_skill_only_claude_can_find(home):
 
 def test_agents_that_arent_installed_miss_nothing(home):
     home.agents("claude", "grok")
+    home.env["PATH"] = str(home.path / "nothing-here")  # This machine may well have the others.
     home.skill("old-helper", root=".claude/skills")
     assert home.status()["problems"] == []
 
