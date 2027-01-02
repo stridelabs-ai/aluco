@@ -193,8 +193,8 @@ pub fn Place.trial_dirs(p: aluco.Place) -> Vec<str> needs { std.sys.Process, std
 }
 
 /// Variables that move an agent, an installer or a shell tool away from the home folder.
-priv const HOME_MOVERS: [str; 16] = [
-    "HOME", "PATH", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "GEMINI_HOME",
+priv const HOME_MOVERS: [str; 17] = [
+    "HOME", "PATH", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "GEMINI_HOME", "CRAZE_HOME",
     "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "ALUCO_ROOT",
     "NPM_CONFIG_USERCONFIG", "npm_config_userconfig", "NPM_CONFIG_PREFIX", "SSH_AUTH_SOCK", "GIT_CONFIG_GLOBAL",
 ]

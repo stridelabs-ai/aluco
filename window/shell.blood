@@ -11,21 +11,26 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     }
 }
 
+/// On a wide screen a page stops growing here, so a skill's name stays near its switches.
+priv const WIDEST: f32 = 1320.0
+
 priv fn page(a: App, mut v: ui.View<Msg>) {
     let edge: f32 = match room(mut v) { .Wide => 28.0, .Tight => 20.0, _ => 16.0 }
     let pad = v.style(ui.Style { pad: ui.Insets { left: edge, top: if edge > 16.0 { 24.0 } else { 16.0 }, right: edge, bottom: 28.0 } })
-    v.scroll("page", ui.Box { h: .Fill, gap: 20.0, style: pad }) { mut v =>
-        if a.trouble != "" { trouble_line(a, mut v) }
-        if a.status is .Some(st) { if st.kept && !(a.page is .Machines) && !(a.page is .Review) { kept_line(st, a.now, mut v) } }
-        match a.page {
-            .Skills => skills_page(a, mut v)
-            .Skill => skill_page(a, mut v)
-            .Updates => updates_page(a, mut v)
-            .Problems => problems_page(a, mut v)
-            .Installers => installers_page(a, mut v)
-            .Machines => machines_page(a, mut v)
-            .History => history_page(a, mut v)
-            .Review => review_page(a, mut v)
+    v.scroll("page", ui.Box { h: .Fill, style: pad }) { mut v =>
+        v.col("paper", ui.Box { gap: 20.0, max_w: WIDEST }) { mut v =>
+            if a.trouble != "" { trouble_line(a, mut v) }
+            if a.status is .Some(st) { if st.kept && !(a.page is .Machines) && !(a.page is .Review) { kept_line(st, a.now, mut v) } }
+            match a.page {
+                .Skills => skills_page(a, mut v)
+                .Skill => skill_page(a, mut v)
+                .Updates => updates_page(a, mut v)
+                .Problems => problems_page(a, mut v)
+                .Installers => installers_page(a, mut v)
+                .Machines => machines_page(a, mut v)
+                .History => history_page(a, mut v)
+                .Review => review_page(a, mut v)
+            }
         }
     }
 }

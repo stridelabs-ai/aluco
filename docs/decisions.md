@@ -25,3 +25,8 @@ Choices made while building the first version, why, and how to go back on each.
 | **The window packs its own typeface and graphics library**, and uses the system's for everything else | Those two differ most between systems. The others come with any desktop | `scripts/package/stage.sh` |
 | **Every release file holds the same tree**, built on Ubuntu 24.04 for plain x86-64 | One thing to test, and it runs on older chips and on any system as new | `BLOOD_CPU` in `scripts/package/stage.sh` |
 | **`install.sh` keeps each version in its own folder** and moves one link last | An update that breaks off changes nothing, and going back takes a second | `install.sh` |
+| **A mistake in Aluco's own settings stops it, with the line to fix.** A name it doesn't know is let through | `read_only = "yes"`, or `read_only` under `[cli.prox]`, would otherwise be passed over in silence, and someone may be counting on it. A newer Aluco may have added names | `check_kinds` in `core/config.blood` |
+| **At most 32 MB and 4,000 files of a skill are read.** Past that, nothing is said about edits | A skill can hold a model or a folder of packages, and reading one took 26 seconds | `TREE_BYTES` and `TREE_FILES` in `core/tree.blood` |
+| **A tag that's a date isn't a release of a CLI with plain versions** | parcel tags its server by date in the same repo | `newest_tag` in `core/check.blood` |
+| **The far side says when its answer starts** | A shell there can print a greeting first, and that isn't part of the answer | `ANSWER` in `core/remote.blood` |
+| **A change that was stopped part way is undone by you, not by Aluco** | Half of it may be what you wanted. Its copies were saved before it began | `core/cutoff.blood` |

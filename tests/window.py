@@ -31,12 +31,12 @@ class Node:
 
 
 class Window:
-    def __init__(self, home: Home, width: int = 1180, height: int = 820, command: Path = ALUCO, headless: bool = True):
+    def __init__(self, home: Home, width: int = 1180, height: int = 820, command: Path = ALUCO, headless: bool = True, machine: str = ""):
         # A Unix socket's path has to be short, so it can't sit deep in pytest's folders.
         self.socket = Path(f"/tmp/aluco-{os.getpid()}-{time.monotonic_ns() % 10**9}.sock")
         args = [str(WINDOW), "--root", str(home.path), "--command", str(command), "--control", str(self.socket)]
-        args += ["--width", str(width), "--height", str(height), *(["--headless"] if headless else [])]
-        keep = ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "VK_ICD_FILENAMES", "LD_LIBRARY_PATH")
+        args += ["--width", str(width), "--height", str(height), *(["--headless"] if headless else []), *(["--machine", machine] if machine else [])]
+        keep = ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XAUTHORITY", "VK_ICD_FILENAMES", "LD_LIBRARY_PATH")
         # The graphics driver keeps a cache in the home folder unless it is told not to.
         env = home.environment() | {"MESA_SHADER_CACHE_DISABLE": "true"} | {k: os.environ[k] for k in keep if k in os.environ}
         self.log = home.bait.parent / "window.log"

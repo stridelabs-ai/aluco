@@ -231,9 +231,27 @@ priv fn remove_entry(src: [u8], h: Holder, k: u64) -> str fails { aluco.JsonEdit
         }
         return out
     }
-    if !last { return splice(src, e_at, h.entries[k + 1].at, "") }
+    if !last { return splice(src, e_at, h.entries[k + 1].at, notes_between(src, e_end, h.entries[k + 1].at)) }
     let from = if k > 0 { h.entries[k - 1].end } else { h.open + 1 }
-    splice(src, from, if comma && k > 0 { after } else { e_end }, "")
+    let notes = notes_between(src, from, e_at)
+    splice(src, from, if comma && k > 0 { after } else { e_end }, if notes == "" { "" } else { " ${notes.trim_end()}${if notes.ends_with("\n") { "\n" } else { "" }}" })
+}
+
+/// The notes in a stretch that holds no value, each with the space or line ending it needs after it.
+priv fn notes_between(src: [u8], from: u64, to: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    let i = from
+    while i + 1 < to {
+        if src[i] != '/' { i += 1; continue }
+        let block = src[i + 1] == '*'
+        let start = i
+        i += 2
+        if block { while i < to && !(src[i - 1] == '*' && src[i] == '/' && i > start + 2) { i += 1 }; i += 1 }
+        else { while i < to && src[i] != '\n' { i += 1 } }
+        out.push_bytes(src[start..if i > to { to } else { i }])
+        out.push_str(if block { " " } else { "\n" })
+    }
+    std.text.from_utf8_lossy(out.view_of())
 }
 
 priv fn skip_spaces(src: [u8], at: u64) -> u64 {

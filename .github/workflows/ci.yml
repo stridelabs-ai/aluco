@@ -33,6 +33,8 @@ jobs:
       - run: make setup
       - run: make test
       - run: make functional
+      # And in a shell that lets nobody else read new files, as some people have.
+      - run: umask 077 && make functional
 
   # Everything on Arch, which Omarchy is built on, the window included.
   arch:
@@ -50,6 +52,8 @@ jobs:
       - run: make setup
       - run: make test
       - run: make functional
+      # And in a shell that lets nobody else read new files, as some people have.
+      - run: umask 077 && make functional
       - run: xvfb-run -a make window
       - run: make pictures
       - uses: actions/upload-artifact@v7
@@ -110,6 +114,7 @@ jobs:
       - run: scripts/package/archive.sh "$VERSION" build/stage dist/test
       - run: umask 077 && scripts/package/packages.sh "$VERSION" build/stage dist/packages
       - run: cp docs/test-build.md dist/test/
+      - run: sudo apt-get install -y strace >/dev/null && scripts/package/try-odd-homes.sh dist/test
       - run: scripts/package/try-install.sh dist/test "$VERSION" ubuntu:24.04
       - run: cp dist/test/install.sh dist/packages/ && scripts/package/try-package.sh dist/packages ubuntu:24.04
       # Arch has no official image for arm64.

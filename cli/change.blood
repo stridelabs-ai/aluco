@@ -107,7 +107,12 @@ priv fn plan_here(p: aluco.Place, cfg: aluco.Config, words: Vec<str>) -> (aluco.
 
 priv fn change_here(p: aluco.Place, cfg: aluco.Config, w: Wish, json: bool) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Random } fails { Stop } {
     let (work, older) = plan_here(p, cfg, w.words)?
-    if !ready(work.preview, w.doing, json)? { return }
+    if !ready(work.preview, w.doing, json)? {
+        // A change that was stopped before it did anything would otherwise stay the one to undo.
+        if older is .Some(o) && o.0.is_open() && work.preview.empty && !work.preview.read_only && !json { aluco.close_open(p, o.0) }
+        return
+    }
+    aluco.clear_leftovers(p)
     let done = work.apply(p, now()) catch { aluco.ApplyError { message } => fail Stop { message } }
     if older is .Some(o) { aluco.note_undone(p, o.0, o.1, done) }
     told(done, "", json)?
@@ -151,6 +156,8 @@ priv fn ready(pre: aluco.Preview, doing: Doing, json: bool) -> bool needs { std.
     }
     say(preview_text(pre))
     if pre.empty { return false }
+    // Someone who asked for it done, a script above all, has to hear that it wasn't.
+    if pre.read_only && doing.yes { fail Stop { message: "\n$ONLY_READS" } }
     if pre.read_only { say("\n$ONLY_READS.\n"); return false }
     if doing.yes { return true }
     agreed("\nGo ahead?", false)?
@@ -204,7 +211,7 @@ pub fn history_text(all: [aluco.Change], now: i64) -> str {
     for c in all {
         let failed: u64 = 0
         for r in c.results { if r.ended is .Failed { failed += 1 } }
-        rows.push([c.id.clone(), ago(now, c.at), c.title.clone(), if failed > 0 { "$failed failed" } else if c.over && c.undoes == "" { "undone" } else { "" }])
+        rows.push([c.id.clone(), ago(now, c.at), c.title.clone(), if failed > 0 { "$failed failed" } else if c.over && c.undoes == "" { "undone" } else if c.is_open() { "not finished" } else { "" }])
     }
     columns(rows)
 }

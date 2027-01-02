@@ -97,6 +97,13 @@ pub fn new_change(p: aluco.Place, title: str, now: i64) -> aluco.Change needs { 
     c
 }
 
+/// What `print_at` says of a file with these bytes.
+pub fn print_of(bytes: [u8]) -> str {
+    let h = std.crypto.Sha256.new()
+    h.update(bytes)
+    "file:${std.enc.hex_str(h.finish())}"
+}
+
 /// What's at `path` now, as one short text that changes when anything about it does.
 pub fn print_at(path: str) -> str needs { std.sys.Fs } {
     try {
@@ -107,9 +114,7 @@ pub fn print_at(path: str) -> str needs { std.sys.Fs } {
             hash_folder(mut h, path, "", 0)?
             return "folder:${std.enc.hex_str(h.finish())}"
         }
-        let h = std.crypto.Sha256.new()
-        h.update(std.sys.Fs.read(path)?)
-        "file:${std.enc.hex_str(h.finish())}"
+        print_of(std.sys.Fs.read(path)?)
     } catch { std.sys.IoError { kind, .. } => if kind is .NotFound { "absent" } else { "unreadable:${kind.message()}" } }
 }
 

@@ -485,7 +485,8 @@ def test_only_reading(machine):
     """How a test build starts out: everything can be looked at, and nothing changes."""
     machine.file(".config/aluco/config.toml", "read_only = true\n")
     before = skills_and_settings(machine)
-    assert "only reads" in machine.run("off", "deploy", "--yes").out
+    assert "only reads" in machine.run("off", "deploy").out
+    assert "only reads" in machine.run("off", "deploy", "--yes", code=1).err
     assert "only reads" in machine.run("--json", "off", "deploy", "--yes", code=1).json["error"]
     pre = machine.run("--json", "off", "deploy").json
     assert pre["read_only"] and pre["edits"]

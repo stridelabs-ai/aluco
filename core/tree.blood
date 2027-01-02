@@ -8,30 +8,45 @@ pub struct TreeFile {
     pub mode: u16 = 0
 }
 
-pub struct Tree { pub files: Vec<aluco.TreeFile> = [] }
+pub struct Tree {
+    pub files: Vec<aluco.TreeFile> = []
+    /// It was too big to read whole, so nothing can be said about what an installer wrote. Its
+    /// fingerprint still changes when a file's size does.
+    pub partial: bool = false
+}
 
 /// The deepest folder and the most files read from one skill, so a link loop or a huge folder
 /// can't hang a read.
 priv const TREE_DEPTH: u64 = 12
 priv const TREE_FILES: u64 = 4_000
+/// The most that's read from one skill. Skills are pages of text, but one can have a model or a
+/// folder of packages inside.
+priv const TREE_BYTES: u64 = 32_000_000
 
 /// Every regular file under `dir`, sorted by path. Links inside a skill are left out.
 pub fn Tree.read(dir: str) -> aluco.Tree needs { std.sys.Fs } fails { std.sys.IoError } {
     let t = Tree {}
-    tree_walk(mut t, dir, "", 0)?
+    let left = TREE_BYTES
+    tree_walk(mut t, mut left, dir, "", 0)?
     t.files.sort_by { a, b => a.path.cmp(b.path) }
     t
 }
 
-priv fn tree_walk(mut t: aluco.Tree, dir: str, prefix: str, depth: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
-    if depth > TREE_DEPTH { return }
+priv fn tree_walk(mut t: aluco.Tree, mut left: u64, dir: str, prefix: str, depth: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if depth > TREE_DEPTH { t.partial = true; return }
     for e in std.sys.Fs.list(dir)? {
-        if t.files.len() >= TREE_FILES { return }
+        if t.files.len() >= TREE_FILES { t.partial = true; return }
         let at = std.path.join(dir, e.name)
         let rel = "$prefix${e.name}"
-        if e.kind is .Dir { tree_walk(mut t, at, "$rel/", depth + 1)? }
+        if e.kind is .Dir { tree_walk(mut t, mut left, at, "$rel/", depth + 1)? }
         else if e.kind is .File {
             let st = std.sys.Fs.lstat(at)?
+            if st.len > left {
+                t.partial = true
+                t.files.push(TreeFile { path: rel, bytes: std.bytes.of_str("${st.len} bytes"), mode: st.mode })
+                continue
+            }
+            left -= st.len
             t.files.push(TreeFile { path: rel, bytes: std.sys.Fs.read(at)?, mode: st.mode })
         }
     }

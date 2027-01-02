@@ -1,0 +1,59 @@
+/// A change that was stopped part way: Aluco was killed, or the machine went down. Its saved copies
+/// are whole by then, so undoing it works as for any other.
+namespace aluco
+
+/// Long enough that no change is still being made.
+priv const GIVEN_UP: i64 = 1200
+
+/// Whether the change began and never said how it ended. True for one being made right now too.
+pub fn Change.is_open(c: aluco.Change) -> bool { c.results.len() == 0 && !c.over && c.kept.len() > 0 }
+
+/// Removes what changes that were stopped part way left beside the real files: a half-written
+/// settings file, or a skill folder under a name of its own. Does nothing while a change is being
+/// made. What's removed is either in the change's saved copies or never got to its place.
+pub fn clear_leftovers(p: aluco.Place) needs { std.sys.Fs } {
+    try {
+        let open = read_changes(p)
+        open.retain { c => c.is_open() }
+        if open.len() == 0 { return }
+        let .Some(held) = std.sys.Fs.try_lock_path(std.path.join(p.state, "changes"))? else { return }
+        defer (move held).release()
+        for c in open { for k in c.kept { clear_beside(k.path)?; clear_beside(behind_link(k.path))? } }
+    } catch { std.sys.IoError { .. } => return }
+}
+
+/// Ends a change that was stopped before anything was different.
+pub fn close_open(p: aluco.Place, c: aluco.Change) needs { std.sys.Fs } {
+    clear_leftovers(p)
+    let done = c.clone()
+    done.over = true
+    done.save(p) ?? ()
+}
+
+priv fn clear_beside(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = std.path.parent(path) ?? "/"
+    let name = std.path.file_name(path) ?? ""
+    if name == "" || !std.sys.Fs.exists(dir)? { return }
+    for e in std.sys.Fs.list(dir)? {
+        if !e.name.starts_with(".$name.aluco-") && !e.name.starts_with(".$name.blood-tmp-") { continue }
+        let at = std.path.join(dir, e.name)
+        if e.kind is .Dir { std.sys.Fs.remove_tree(at)? } else { std.sys.Fs.remove(at)? }
+    }
+}
+
+/// Says that a change didn't finish, since half of it may be in place.
+pub fn cut_off(p: aluco.Place, now: i64, mut out: Vec<aluco.Problem>) needs { std.sys.Fs } {
+    for c in read_changes(p) {
+        if !c.is_open() || now - c.at < GIVEN_UP || c.undoes != "" { continue }
+        let skills: Vec<str> = []
+        for k in c.kept { if k.of != "" && !skills.contains(k.of) && k.now(p) != k.before { skills.push(k.of.clone()) } }
+        let differs = c.kept.any { k => k.now(p) != k.before }
+        if !differs { continue }
+        out.push(Problem {
+            id: "cut-off-${c.id}"
+            title: "“${c.title}” was stopped part way"
+            detail: "Some of it may be done and some not. Everything was saved first, so undoing it puts it all back: aluco undo ${c.id}, or Undo on the History page."
+            skills
+        })
+    }
+}

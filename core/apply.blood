@@ -25,6 +25,13 @@ priv fn Work.start(w: aluco.Work, p: aluco.Place, now: i64) -> aluco.Change need
     c.steps = w.steps.clone()
     for (path, of) in w.touched { c.keep(p, path, of)? }
     for s in w.records { c.keep_record(p, s) }
+    c.undoes = w.undoes.clone()
+    // What the settings files will hold, so that undoing knows them as Aluco's own work even when
+    // this change is stopped part way.
+    for a in w.actions {
+        let .Write { file, text } = a else { continue }
+        for i in 0..c.kept.len() { if c.kept[i].path == file || behind_link(c.kept[i].path) == file { c.kept[i].after = print_of(std.bytes.of_str(text)) } }
+    }
     c.save(p)?
     c
 }
@@ -202,4 +209,16 @@ pub fn note_undone(p: aluco.Place, was: aluco.Change, only: str, undo: aluco.Cha
         if !left { c.over = true }
     }
     c.save(p) ?? ()
+    if was.undoes != "" { redone(p, was, only) }
+}
+
+/// An undo was taken back, so what it had undone is there to undo again.
+priv fn redone(p: aluco.Place, was: aluco.Change, only: str) needs { std.sys.Fs } {
+    for x in read_changes(p) {
+        if x.id != was.undoes { continue }
+        let c = x.clone()
+        for k in was.kept { if only == "" || k.of == only { c.undone.retain { s => s != k.of } } }
+        c.over = false
+        c.save(p) ?? ()
+    }
 }

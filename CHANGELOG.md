@@ -30,7 +30,19 @@
 - Works in a narrow window, down to about 420 points: the page list moves to the top, tables stack, and
   skills always keep their names.
 - The setup script for the graphics library works in a shell that lets nobody else read new files.
+- Says so when a line in Aluco's own settings is wrong, in place of passing over it. Stays fast with a
+  skill that holds something huge. No longer takes parcel's server tags for releases of its command.
 - Adding and updating skills works with an `npx` or a CLI that came from mise. Trying it first no
   longer downloads the tool again each time, and never installs anything.
+- The install script works where nothing in `/tmp` may run, and recovers from a run that was cut off.
+- Keeps every note in a settings file. Turning a skill back on, undo and removing a machine took out
+  notes on the lines after Aluco's own, when nothing else followed.
+- `aluco app` says so when there's no desktop to open on, and `aluco -m NAME app` opens on that machine.
+  On a wide screen, a skill's switches stay near its name.
 - Switching a skill and undoing a change keep every file's permissions as they were, in a shell with
   a strict umask too.
+- A change that was stopped part way, by a power cut say, shows as not finished, and undo puts
+  everything back. What it left half written is cleared up by the next change.
+- Another machine whose login prints a greeting works. One whose SSH key changed is named as such.
+- On a machine where Aluco only reads, `--yes` fails in place of leaving as if it had worked. Undoing
+  an undo makes the first change undoable again.

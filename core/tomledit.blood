@@ -1,0 +1,33 @@
+/// Taking something out of a TOML file without the notes around it.
+namespace aluco
+
+priv const SPOT: str = "\"aluco-was-here\""
+
+/// `text` without the table or line at `path`. The TOML editor counts every note up to the next
+/// table as part of the one it removes, so notes on lines of their own are put back where they were.
+/// `inside` names a value in it, which shows where it is: a table's key, or "" for a line.
+pub fn toml_without(text: str, path: str, inside: str) -> str fails { toml.EditError } {
+    let out = toml.delete_path(text, path)?
+    if !text.contains("#") { return out }
+    let marked = toml.set_value(text, if inside == "" { path.clone() } else { "$path.$inside" }, SPOT)?
+    let at = marked.find(SPOT) ?? { return out }
+    // Back to the first line of what goes: a table's own `[[name]]`, or the line with the value.
+    let from = row_start(text, at)
+    while inside != "" && from > 0 && !text[from..text.len()].starts_with("[") { from = row_start(text, from - 1) }
+    while from > 0 && !out.starts_with(text[0..from]) { from = row_start(text, from - 1) }
+    let gone = text.len() - out.len()
+    if text.len() < out.len() || from + gone > text.len() || "${text[0..from]}${text[from + gone..text.len()]}" != out { return out }
+    let notes = ""
+    for line in text[from..from + gone].clone().split("\n") {
+        if line.trim().starts_with("#") { notes.push(line); notes.push("\n") }
+    }
+    if notes == "" { return out }
+    let gap = if from > 0 && text.byte(from - 1) != '\n' { "\n" } else { "" }
+    "${text[0..from]}$gap$notes${text[from + gone..text.len()]}"
+}
+
+priv fn row_start(text: str, at: u64) -> u64 {
+    let i = at
+    while i > 0 && text.byte(i - 1) != '\n' { i -= 1 }
+    i
+}

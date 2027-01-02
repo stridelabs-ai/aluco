@@ -16,7 +16,8 @@ mkdir -p ~/.claude/skills/hello
 printf -- '---\nname: hello\ndescription: Says hello.\n---\n' > ~/.claude/skills/hello/SKILL.md
 aluco --version
 aluco status | grep hello
-aluco off hello --agent claude --yes 2>&1 | grep 'aluco allow-changes'
+# It fails, since nothing was changed, and says how to allow it.
+{ aluco off hello --agent claude --yes 2>&1 && exit 1 || true; } | grep 'aluco allow-changes'
 aluco uninstall --yes
 [ ! -e ~/.local/bin/aluco ] && [ ! -e ~/.local/share/aluco ] && [ -f ~/.claude/skills/hello/SKILL.md ]
 echo "The guide works."

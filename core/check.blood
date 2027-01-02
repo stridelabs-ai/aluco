@@ -111,18 +111,30 @@ priv fn newest_of(p: aluco.Place, cfg: aluco.Config, cli: str) -> aluco.CliCheck
     }
     let r = p.run(p.home, "git", ["-c", "credential.helper=", "ls-remote", "--tags", "--refs", "https://github.com/$repo"], 20)
     if !r.ok { return CliCheck { name: cli.clone(), trouble: r.reason() } }
-    let newest = newest_tag(r.out)
+    let have = match p.which(cli) { .Some(path) => p.version_of(path), .None => "" }
+    let newest = newest_tag(r.out, have)
     CliCheck { name: cli.clone(), trouble: if newest == "" { "$repo has no releases" } else { "" }, newest }
 }
 
-/// The newest `vX.Y.Z` in `git ls-remote --tags` output. Pre-releases don't count.
-pub fn newest_tag(text: str) -> str {
+/// The newest `vX.Y.Z` in `git ls-remote --tags` output for someone who has version `have` (empty
+/// when that isn't known). Pre-releases don't count. A repo can tag something else by date too, as
+/// parcel does for its server, so a date (`v2027.01.01`) only follows another date.
+pub fn newest_tag(text: str, have: str) -> str {
+    let plain = newest_of_kind(text, false)
+    if is_date(have) || (have == "" && plain == "") { newest_of_kind(text, true) } else { plain }
+}
+
+/// Whether a version starts with a year.
+priv fn is_date(v: str) -> bool { newer(v, "1999") }
+
+priv fn newest_of_kind(text: str, dates: bool) -> str {
     let best = ""
     for line in text.lines() {
         let at = line.find("refs/tags/v") ?? line.len()
         if at == line.len() { continue }
         let v = line[at + 11..line.len()].trim()
         if v.len() == 0 || v.byte(0) < '0' || v.byte(0) > '9' || v.contains("-") { continue }
+        if is_date(v) != dates { continue }
         if best == "" || newer(v, best) { best = v.clone() }
     }
     best

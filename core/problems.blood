@@ -15,6 +15,7 @@ pub fn and_list(items: [str]) -> str {
 
 pub fn find_problems(p: aluco.Place, cfg: aluco.Config, s: aluco.Scan, st: aluco.Status) -> Vec<aluco.Problem> needs { std.sys.Fs } {
     let out: Vec<aluco.Problem> = []
+    cut_off(p, st.read_at, mut out)
     unreadable(p, s, mut out)
     broken_links(p, s, mut out)
     codex_ignores_manual(st, mut out)

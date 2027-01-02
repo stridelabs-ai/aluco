@@ -37,7 +37,8 @@ if [ "$(id -u)" = 0 ] && [ -z "${ALUCO_ALLOW_ROOT:-}" ]; then
   stop "Run this as yourself, without sudo. It only writes in your home folder."
 fi
 
-version_now() { [ -L "$base/current" ] && basename "$(readlink "$base/current")" || true; }
+# The version in use, or nothing when its folder isn't whole, as after a run that was cut off.
+version_now() { [ -x "$base/current/bin/aluco" ] && basename "$(readlink "$base/current")" || true; }
 
 # Points a link at $1 in one step, so there's never a moment without it.
 point() {
@@ -108,8 +109,17 @@ case "$(uname -m)" in
   *) stop "There's no Aluco for $(uname -m) yet, only for x86-64 and arm64." ;;
 esac
 
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# In the home folder, because some systems let nothing in /tmp run, and the new version is started
+# once before it's installed.
+mkdir -p "$base"
+rm -rf "$base"/.work.*
+work=$(mktemp -d "$base/.work.XXXXXX")
+tidy() {
+  rm -rf "$work"
+  # Nothing was installed, so nothing stays, not even a folder.
+  rmdir "$base" "$data" 2>/dev/null && [ "$data" = "$HOME/.local/share" ] && rmdir "$HOME/.local" 2>/dev/null || true
+}
+trap tidy EXIT
 trap 'exit 1' INT TERM
 
 # A test build comes as a folder with this script and one archive in it.
@@ -145,7 +155,7 @@ missing=''
 if [ -z "$command_only" ]; then
   missing=$(ldd "$work/out/bin/aluco-window" 2>/dev/null | sed -n 's/^[[:space:]]*\([^ ]*\) => not found.*/\1/p')
   # The graphics library loads this one by itself.
-  ldconfig -p 2>/dev/null | grep -q 'libvulkan\.so\.1' || missing="$missing libvulkan.so.1"
+  PATH="$PATH:/usr/sbin:/sbin" ldconfig -p 2>/dev/null | grep -q 'libvulkan\.so\.1' || missing="$missing libvulkan.so.1"
   if [ -n "$(printf %s "$missing" | tr -d ' \n')" ]; then
     command_only=1
     pkgs=''
