@@ -61,10 +61,24 @@ pub struct Asking {
 /// `word` quoted for `sh`, and for the login shells that hand it on, fish included.
 pub fn sh_quote(word: str) -> str { "'${word.replace("'", "'\\''")}'" }
 
+/// Printed on the far side just before the answer. Startup files there can print lines of their own
+/// first, a greeting say, and those aren't part of it.
+priv const ANSWER: str = "aluco-answers"
+
+/// What came after the line that says the answer starts.
+pub fn answer_in(out: str) -> str {
+    let at: u64 = 0
+    for line in out.lines() {
+        at += line.len() + 1
+        if line.trim() == ANSWER { return out[if at > out.len() { out.len() } else { at }..out.len()].clone() }
+    }
+    out.clone()
+}
+
 /// The line that runs `aluco` on the far side. A command over SSH can get a short search path, so
 /// it names the folders a login would have added.
 pub fn far_line(args: [str]) -> str {
-    let line = "PATH=\"$$HOME/.local/bin:$$HOME/.local/share/mise/shims:$$HOME/.bun/bin:$$PATH:/usr/local/bin:/usr/bin:/bin:/home/linuxbrew/.linuxbrew/bin\"; export PATH; command -v aluco >/dev/null 2>&1 || exit 127; exec aluco"
+    let line = "PATH=\"$$HOME/.local/bin:$$HOME/.local/share/mise/shims:$$HOME/.bun/bin:$$PATH:/usr/local/bin:/usr/bin:/bin:/home/linuxbrew/.linuxbrew/bin\"; export PATH; command -v aluco >/dev/null 2>&1 || exit 127; echo $ANSWER; exec aluco"
     for a in args { line.push(" "); line.push(sh_quote(a)) }
     "sh -c ${sh_quote(line)}"
 }
@@ -119,7 +133,7 @@ pub fn Asking.listen(move a: aluco.Asking, until: u64) -> aluco.Heard needs { st
     let code: i64 = match (move child).wait() ?? std.sys.Exit.Unknown { .Code { code } => code.to_i64(), _ => 255 }
     if code == 255 { return not_reached(peer, said) }
     if code == 127 { return Heard { reach: .NeedsSetup, detail: "SSH works, but aluco isn't there. Setting it up needs no password" } }
-    Heard { reach: .Connected, out: std.text.from_utf8_lossy(out.view_of()), ok: code == 0, detail: last_line(said) }
+    Heard { reach: .Connected, out: answer_in(std.text.from_utf8_lossy(out.view_of())), ok: code == 0, detail: last_line(said) }
 }
 
 priv fn sign_in(peer: aluco.Peer) -> aluco.Heard {
@@ -132,6 +146,7 @@ pub fn not_reached(peer: aluco.Peer, said: str) -> aluco.Heard {
     if low.contains("tailscale") && low.contains("check") { return sign_in(peer) }
     let detail = if low.contains("could not resolve") || low.contains("name or service not known") { "No machine is called ${peer.ssh}" }
         else if low.contains("permission denied") { "${peer.ssh} didn't accept your SSH key" }
+        else if low.contains("identification has changed") { "${peer.ssh} shows another SSH key than before. If you set that machine up again, that's why. Run ssh ${peer.ssh} in a terminal to see what to do" }
         else if low.contains("host key verification failed") { "${peer.ssh} is new to SSH here. Run ssh ${peer.ssh} once in a terminal" }
         else if low.contains("timed out") { "${peer.name} didn't answer. It may be off or asleep" }
         else if low.contains("connection refused") { "${peer.name} is on, but doesn't take SSH connections" }
@@ -240,7 +255,7 @@ pub struct SetUpError { pub message: str }
 
 /// Runs one line there, with `input` on its standard input.
 priv fn Peer.shell(peer: aluco.Peer, p: aluco.Place, line: str, input: Option<Vec<u8>>) -> aluco.Heard needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
-    let child = try { start_ssh(p, peer.ssh, "sh -c ${sh_quote(line)}")? } catch { std.sys.IoError { .. } => return Heard { reach: .Unreachable, detail: "ssh isn't on this machine" } }
+    let child = try { start_ssh(p, peer.ssh, "sh -c ${sh_quote("echo $ANSWER; $line")}")? } catch { std.sys.IoError { .. } => return Heard { reach: .Unreachable, detail: "ssh isn't on this machine" } }
     let line_broke = false
     if input is .Some(b) {
         let sent = try { child.write_all(b)?; true } catch { std.sys.IoError { .. } => false }
