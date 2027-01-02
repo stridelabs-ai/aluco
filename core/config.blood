@@ -4,11 +4,10 @@
 /// ```toml
 /// mine = ["your-github-name"]      # owners whose skills aren't marked third-party
 /// ignore = ["reaches-claude-plans"] # problems you don't want to see
+/// read_only = true                 # Aluco shows changes but makes none
 ///
 /// [cli.prox]
 /// repo = "someone/prox"            # where a CLI's releases are
-///
-/// read_only = true                 # Aluco shows changes but makes none
 ///
 /// [[machine]]
 /// name = "build-box"
@@ -58,11 +57,12 @@ pub fn config_path(p: aluco.Place) -> str { std.path.join(p.config, "config.toml
 
 pub fn Config.read(p: aluco.Place) -> aluco.Config needs { std.sys.Fs } fails { aluco.ConfigError } {
     let text = read_or_empty(config_path(p)) catch { e => fail ConfigError { message: "${p.short(config_path(p))} couldn't be read: $e" } }
-    Config.parse(text)?
+    Config.parse(text) catch { ConfigError { message } => fail ConfigError { message: "${p.short(config_path(p))}: $message" } }
 }
 
 pub fn Config.parse(text: str) -> aluco.Config fails { aluco.ConfigError } {
     let doc = toml.parse(text) catch { e => fail ConfigError { message: toml_trouble(e) } }
+    check_kinds(doc)?
     let c = Config {}
     c.mine = strs_at(doc, "mine")
     c.ignore = strs_at(doc, "ignore")
@@ -79,6 +79,40 @@ pub fn Config.parse(text: str) -> aluco.Config fails { aluco.ConfigError } {
         }
     }
     c
+}
+
+/// Says so when a setting is written in a way Aluco would otherwise pass over in silence. Above all
+/// `read_only`, which someone may be counting on. A name Aluco doesn't know is left alone, since a
+/// newer Aluco may have written it.
+priv fn check_kinds(doc: toml.Value) fails { aluco.ConfigError } {
+    for key in ["mine", "ignore", "differs"] {
+        if doc.get(key) is .Some(v) {
+            let fine = if v is .Array(items) { !(items.any { it => !(it is .Str(_)) }) } else { false }
+            if !fine { fail ConfigError { message: "$key needs a list of words, like $key = [\"one\", \"two\"]" } }
+        }
+    }
+    if doc.get("read_only").is_some() && doc.get_bool("read_only").is_none() { fail ConfigError { message: "read_only is either true or false, with no quotes" } }
+    if doc.get("cli") is .Some(v) {
+        let .Table(t) = v else { fail ConfigError { message: "a CLI needs its own part, like [cli.prox]" } }
+        for e in t {
+            if e.value.get_str("repo").is_none() { fail ConfigError { message: "[cli.${e.key}] needs a repo, like repo = \"owner/name\"" } }
+            above_tables(e.value, "[cli.${e.key}]")?
+        }
+    }
+    if doc.get("machine") is .Some(v) {
+        let .Array(items) = v else { fail ConfigError { message: "a machine needs double brackets, like [[machine]]" } }
+        for it in items {
+            if (it.get_str("name") ?? "") == "" { fail ConfigError { message: "a [[machine]] has no name" } }
+            above_tables(it, "[[machine]]")?
+        }
+    }
+}
+
+/// In TOML a line under `[cli.prox]` belongs to it, however far down it is.
+priv fn above_tables(t: toml.Value, part: str) fails { aluco.ConfigError } {
+    for key in ["mine", "ignore", "differs", "read_only"] {
+        if t.get(key).is_some() { fail ConfigError { message: "$key has to come before $part, or it counts as part of it" } }
+    }
 }
 
 priv fn strs_at(doc: toml.Value, key: str) -> Vec<str> {

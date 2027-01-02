@@ -227,6 +227,8 @@ pub fn Agent.switched(a: aluco.Agent, text: str, t: aluco.Target, on: bool) -> s
 priv fn craze_switched(text: str, name: str, on: bool) -> str fails { aluco.SettingsError } {
     let out = text.clone()
     let bare = name.lower()
+    // craze takes what's before a colon for where the skill comes from.
+    if bare.contains(":") { fail SettingsError { message: "craze can't switch a skill with a colon in its name" } }
     let found = false
     for (key, value) in craze_overrides(text)? {
         let it = key.trim().lower()

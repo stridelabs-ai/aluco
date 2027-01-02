@@ -1,0 +1,21 @@
+/// Which release counts as the newest.
+namespace aluco
+
+priv fn tags(names: [str]) -> str {
+    let out = ""
+    for n in names { out = "${out}0123456789abcdef0123456789abcdef01234567\trefs/tags/$n\n" }
+    out
+}
+
+test "a server tagged by date isn't a release of the CLI beside it" {
+    let all = tags(["v0.2.3", "v0.3.0", "v2026.12.25", "v2027.01.01", "v0.4.0-rc.1", "nightly"])
+    assert newest_tag(all, "0.2.3") == "0.3.0"
+    assert newest_tag(all, "") == "0.3.0"
+    assert newest_tag(all, "2026.12.25") == "2027.01.01"
+}
+
+test "a CLI that only uses dates is still followed" {
+    let all = tags(["v2026.12.25", "v2027.01.01.2", "v2027.01.01"])
+    assert newest_tag(all, "") == "2027.01.01.2"
+    assert newest_tag(tags([]), "1.0.0") == ""
+}
