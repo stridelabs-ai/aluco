@@ -74,8 +74,8 @@ def test_a_connection_that_drops_during_a_change(home, server, far):
     drop(server)
     _, err = p.communicate(timeout=40)
     assert p.returncode == 1 and "aluco -m build-box history" in err, err
-    assert until(lambda: "0.6.0" in far.read(".agents/skills/prox/SKILL.md"))
     assert until(lambda: [r["ended"] for r in home.run("--json", "-m", "build-box", "history").json[0]["results"]] == ["done"])
+    assert "0.6.0" in far.read(".agents/skills/prox/SKILL.md")
     home.run("-m", "build-box", "undo", "--yes")
     assert far.read(".agents/skills/prox/SKILL.md") == before
 
