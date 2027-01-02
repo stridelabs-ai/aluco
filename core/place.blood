@@ -90,19 +90,19 @@ pub fn Place.long(p: aluco.Place, path: str) -> str {
     path.clone()
 }
 
-/// Folders that hold tools a short, non-login `PATH` can miss, in the order they're searched.
+/// Folders that hold tools a short, non-login `PATH` can miss, in the order they're searched. In a
+/// sandbox only the throwaway home's own, so that `PATH` decides what else is on the machine.
 pub fn Place.tool_dirs(p: aluco.Place) -> Vec<str> {
-    [
+    let out: Vec<str> = [
         under(p.home, ".local/bin"),
         under(p.home, ".local/share/mise/shims"),
         under(p.home, ".bun/bin"),
         under(p.home, ".cargo/bin"),
         under(p.home, "go/bin"),
-        "/home/linuxbrew/.linuxbrew/bin",
-        "/usr/local/bin",
-        "/usr/bin",
-        "/bin",
     ]
+    if p.sandbox { return out }
+    for d in ["/home/linuxbrew/.linuxbrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] { out.push(d.clone()) }
+    out
 }
 
 /// Where child processes look for tools: this process's own path, then any tool folder it lacks.

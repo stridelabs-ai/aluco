@@ -32,3 +32,5 @@
 - The setup script for the graphics library works in a shell that lets nobody else read new files.
 - Adding and updating skills works with an `npx` or a CLI that came from mise. Trying it first no
   longer downloads the tool again each time, and never installs anything.
+- Switching a skill and undoing a change keep every file's permissions as they were, in a shell with
+  a strict umask too.

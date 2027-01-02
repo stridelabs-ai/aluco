@@ -152,6 +152,46 @@ def test_share_a_skill_only_claude_has(home):
     assert not (home.path / ".agents/skills/old-helper").exists()
 
 
+def modes(home):
+    """The permissions of every file and folder but Aluco's own."""
+    return {str(p.relative_to(home.path)): oct(p.lstat().st_mode & 0o7777) for p in home.path.rglob("*") if not p.is_symlink() and ".local" not in p.parts}
+
+
+@pytest.mark.parametrize("umask", [0o077, 0o022])
+def test_permissions_stay_as_they_were(machine, umask):
+    """Whatever the shell's umask, which a new file would otherwise follow."""
+    machine.umask = umask
+    d = machine.skill("old-helper", root=".claude/skills")
+    machine.file(".claude/skills/old-helper/scripts/run.sh", "#!/bin/sh\n", 0o755)
+    machine.file(".claude/skills/old-helper/scripts/shared.txt", "ours\n", 0o664)
+    (d / "scripts").chmod(0o2775)  # New files in it go to its group.
+    d.chmod(0o755)
+    machine.path.joinpath(".claude/settings.json").chmod(0o644)
+    machine.path.joinpath(".codex/config.toml").chmod(0o664)
+    before = modes(machine)
+    go(machine, "off", "deploy", "--agent", "claude", "--agent", "codex")
+    assert modes(machine) == before, "a switch"
+    machine.run("undo", "--yes")
+    assert modes(machine) == before, "undoing a switch"
+    go(machine, "share", "old-helper")
+    machine.run("undo", "--yes")
+    after = modes(machine)
+    assert {k: after.get(k) for k in before} == before, "undoing a move"
+
+
+def test_a_trial_copy_of_a_linked_skill_is_not_open_to_all(updatable):
+    """A link's own permissions let everyone write, and say nothing about the folder."""
+    at = updatable.path / ".agents/skills/gauntlet"
+    at.rename(updatable.path / "dotfiles-gauntlet")
+    (updatable.path / "dotfiles-gauntlet").chmod(0o755)
+    at.symlink_to(updatable.path / "dotfiles-gauntlet")
+    npx = updatable.path / ".local/bin/npx"
+    npx.rename(npx.with_name("npx-itself"))
+    updatable.tool("npx", 'stat -L -c %a "$HOME/.agents/skills/gauntlet" >> "$(dirname "$0")/../../seen"; exec "$(dirname "$0")/npx-itself" "$@"')
+    updatable.run("--json", "update", "gauntlet")
+    assert set(updatable.read("seen").split()) == {"755"}
+
+
 def test_link_a_skill_claude_lacks(home):
     home.agents()
     home.skill("deploy", link_claude=False)

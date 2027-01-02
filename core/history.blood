@@ -140,6 +140,10 @@ pub fn copy_folder(from: str, to: str, depth: u64) needs { std.sys.Fs } fails { 
         else if e.kind is .Dir { copy_folder(a, b, depth + 1)? }
         else if e.kind is .File { write_mode(b, std.sys.Fs.read(a)?, (std.sys.Fs.lstat(a)?.mode & 0o777).to_u32())? }
     }
+    // Always one its owner can write in, or the copy couldn't be cleared out later. `from` may be a
+    // link, whose own mode lets everyone write.
+    let mode = std.sys.Fs.lstat(std.sys.Fs.resolve(from)?)?.mode
+    set_mode(std.path.OsPath.from_str(to), (mode & 0o7777 | 0o700).to_u32())?
 }
 
 /// Saves what's at `path` now into the change, unless it's there already.
@@ -221,13 +225,31 @@ pub fn write_through(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sy
     let at = path.clone()
     if print_at(path).starts_with("link:") { at = std.sys.Fs.resolve(path)? }
     std.sys.Fs.make_dir_all(std.path.parent(at) ?? "/")?
-    let had = std.sys.Fs.lstat(at) catch { std.sys.IoError { .. } => { write_mode(at, bytes, 0o644)?; return } }
+    let had = std.sys.Fs.lstat(at) catch { std.sys.IoError { .. } => { write_new(at, bytes)?; return } }
     write_mode(at, bytes, (had.mode & 0o777).to_u32())?
+}
+
+/// Writes a file that wasn't there, with the permissions this shell gives new ones.
+priv fn write_new(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let f = std.sys.AtomicFile.create(path, 0o644)?
+    f.write_all(bytes) catch { e => { (move f).abort(); fail e } }
+    (move f).commit()?
 }
 
 /// Writes a file beside its place and moves it in, with exactly these permissions.
 priv fn write_mode(path: str, bytes: [u8], mode: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
     let f = std.sys.AtomicFile.create(path, mode)?
-    f.write_all(bytes) catch { e => { (move f).abort(); fail e } }
+    try {
+        f.write_all(bytes)?
+        set_mode(f.temp_path(), mode)?
+    } catch { e => { (move f).abort(); fail e } }
     (move f).commit()?
+}
+
+/// Gives a file or folder exactly these permissions. Creating it with them isn't enough, because
+/// the shell's umask takes some away. Some network folders refuse, and it then keeps what it has.
+priv fn set_mode(path: std.path.OsPath, mode: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_os(path, .Read)?
+    std.sys.set_file_mode(fd, mode) ?? ()
+    std.sys.close_quiet(move fd)
 }
