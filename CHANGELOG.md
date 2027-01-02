@@ -54,3 +54,5 @@
   keep saying that it was reading.
 - A skill that a CLI brings counts as third-party too, unless the owner of the CLI's repo is on your
   `aluco mine` list. For a CLI that Aluco doesn't know, it prints the lines to add to your settings.
+- The install script runs straight from the docs site, with `curl ... | sh`. One that arrives cut short does
+  nothing, and `--help` works there too.

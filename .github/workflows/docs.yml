@@ -9,6 +9,7 @@ on:
       - 'pyproject.toml'
       - 'uv.lock'
       - '.python-version'
+      - 'install.sh'
       - '.github/workflows/docs.yml'
   workflow_dispatch:
 
@@ -32,6 +33,8 @@ jobs:
           version: "0.13.5"
       - run: uv sync --locked --only-group docs
       - run: uv run --locked --only-group docs zensical build --strict
+      # So that `curl -fsSL https://stridelabs-ai.github.io/aluco/install.sh | sh` works.
+      - run: cp install.sh site-build/install.sh
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site-build

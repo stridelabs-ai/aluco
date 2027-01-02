@@ -2,7 +2,7 @@
 /// settings, working out problems and updates, and planning, applying and undoing changes.
 Package {
     name: "aluco"
-    version: "0.1.0"
+    version: "0.0.1"
     caps: []
     test_caps: [.Fs, .Env, .Process, .Clock, .Random]
     deps: [

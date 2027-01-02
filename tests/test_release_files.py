@@ -1,6 +1,9 @@
-"""The last check before a release is public."""
+"""What a release is made from: one version everywhere, and a whole set of files."""
 
 import hashlib
+import re
+import shutil
+import subprocess
 import sys
 
 from home import REPO
@@ -26,3 +29,19 @@ def test_only_a_whole_release_passes(tmp_path):
         "aluco-1.2.3-linux-x86_64.tar.gz.sha256 doesn't match its archive",
         "aluco_1.2.3_amd64.deb is too small",
     ]
+
+
+VERSIONED = ["core/version.blood", "core/package.blood", "cli/package.blood", "window/package.blood"]
+
+
+def versions(top):
+    return {re.search(r'(?:^    version: |^pub const VERSION: str = )"(.*)"$', (top / f).read_text(), re.M)[1] for f in VERSIONED}
+
+
+def test_the_version_is_the_same_everywhere_and_moves_together(tmp_path):
+    assert len(versions(REPO)) == 1
+    for f in [*VERSIONED, "scripts/release/update-version.sh"]:
+        (tmp_path / f).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(REPO / f, tmp_path / f)
+    subprocess.run([tmp_path / "scripts/release/update-version.sh", "v9.8.7-rc1"], check=True)
+    assert versions(tmp_path) == {"9.8.7-rc1"}

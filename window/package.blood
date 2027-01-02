@@ -2,7 +2,7 @@
 /// own, so trouble here can't stop the command.
 Package {
     name: "aluco_window"
-    version: "0.1.0"
+    version: "0.0.1"
     entry: "aluco_window.main"
     caps: [.Fs, .Env, .Process, .Stdio, .Clock, .Net]
     deps: [
