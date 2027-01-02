@@ -9,6 +9,7 @@ useradd -m tester 2>/dev/null || true
 if command -v pacman >/dev/null; then
   pacman -Syu --noconfirm --needed vulkan-swrast xorg-server-xvfb xorg-xauth ttf-dejavu >/tmp/log 2>&1 || { tail /tmp/log; fail "test tools"; }
   pacman -U --noconfirm /dist/aluco-*.pkg.tar.zst >/tmp/log 2>&1 || { tail /tmp/log; fail "install"; }
+  ! grep "permissions differ" /tmp/log || fail "pacman warned about the package's folders"
   remove="pacman -R --noconfirm aluco"
 else
   apt-get update >/dev/null && apt-get install -y --no-install-recommends /dist/aluco_*.deb >/tmp/log 2>&1 || { tail /tmp/log; fail "install"; }

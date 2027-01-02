@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Installing the Arch package no longer prints "directory permissions differ" warnings.
+
 ## v0.0.1 — 2027-01-02
 
 The first release. Aluco shows the skills that Claude Code, Codex, agy, Grok Build and craze load, and
