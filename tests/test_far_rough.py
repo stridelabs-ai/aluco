@@ -35,16 +35,22 @@ def slow_prox(far, seconds: float):
 
 
 def drop(server):
-    """Ends every open connection, as when a laptop's lid closes, and keeps taking new ones."""
-    main = server.running[-1].pid
+    """Ends every open connection, as when a laptop's lid closes, and keeps taking new ones. sshd
+    can hand a connection on to a child of its own, so those go too, but not what runs in it."""
+    parents, names = {}, {}
     for p in Path("/proc").iterdir():
         if p.name.isdigit():
             try:
-                parent = (p / "stat").read_text().rsplit(")", 1)[1].split()[1]
+                name, rest = (p / "stat").read_text().split("(", 1)[1].rsplit(")", 1)
             except OSError:
                 continue
-            if parent == str(main):
-                os.kill(int(p.name), signal.SIGKILL)
+            parents[int(p.name)], names[int(p.name)] = int(rest.split()[1]), name
+    found = {server.running[-1].pid}
+    while more := {p for p, up in parents.items() if up in found and names[p].startswith("sshd")} - found:
+        found |= more
+    assert len(found) > 1, "there was no connection to drop"
+    for p in found - {server.running[-1].pid}:
+        os.kill(p, signal.SIGKILL)
 
 
 def until(what, seconds=20):
