@@ -214,7 +214,10 @@ pub fn json_part(text: str) -> str {
 priv fn learn_pristine(p: aluco.Place, mut c: aluco.CliCheck, mut out: aluco.Checked) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } {
     let .Some(path) = p.which(c.name) else { return }
     c.version = p.version_of(path)
-    let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => { return } }
+    // A shim's own size and time are mise's, and say nothing about the CLI.
+    let (real, trouble) = p.real_tool(path)
+    if trouble != "" { c.trial = trouble; return }
+    let st = std.sys.Fs.stat(real) catch { std.sys.IoError { .. } => { return } }
     let program = "${st.len}-${st.modified.ns}"
     if c.version != "" { for x in out.pristine { if x.cli == c.name && x.version == c.version && x.program == program { return } } }
     try {

@@ -14,12 +14,21 @@ pub struct Ran {
 /// A child process needs these.
 pub const SECOND: u64 = 1_000_000_000
 
-/// Runs `program`, found on Aluco's own search path when it's a bare name, with `home` as its home folder and waits up to `seconds` for it.
+/// Runs `program`, found on Aluco's own search path when it's a bare name, with `home` as its home
+/// folder and waits up to `seconds` for it. In a trial's home, a tool from mise runs without its shim.
 pub fn Place.run(p: aluco.Place, home: str, program: str, args: [str], seconds: u64) -> aluco.Ran needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
-    let cmd = std.sys.command(if program.contains("/") { program.clone() } else { p.which(program) ?? program.clone() })
+    let found = if program.contains("/") { program.clone() } else { p.which(program) ?? program.clone() }
+    let dirs = p.search_dirs()
+    if home != p.home {
+        let (real, trouble) = p.real_tool(found)
+        if trouble != "" { return Ran { ok: false, code: 127, out: "", err: "", trouble } }
+        dirs = p.trial_dirs()
+        found = real
+    }
+    let cmd = std.sys.command(found)
     for a in args { cmd.args.push(a.clone()) }
     cmd.cwd = home.clone()
-    cmd.env = .Some(p.child_env(home))
+    cmd.env = .Some(p.child_env(home, dirs))
     cmd.timeout_ns = seconds * SECOND
     try {
         let o = std.sys.Process.run_status(cmd)?

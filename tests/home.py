@@ -183,6 +183,31 @@ class Home:
         }
         self.file(".local/bin/npx", FAKE_NPX.read_text().replace("SETUP: dict = {}", f"SETUP: dict = {setup!r}"), 0o755)
 
+    def from_mise(self, name: str, shims: str = ".local/share/mise/shims", state: str = "installed", mise: str = ".local/bin/mise") -> None:
+        """Has mise own a stand-in tool. As with the real one, the shim is a link to mise, which
+        installs what's missing and sets what its settings say, so a trial must never run one. Each
+        run leaves the home folder it had in `shim-ran`. `state` is `installed`, `missing` when it's
+        in mise's settings only, `inactive` when only some project uses it, or `broken` when mise
+        can't read its settings."""
+        real = self.path / f"mise/installs/{name}/1/bin/{name}"
+        real.parent.mkdir(parents=True, exist_ok=True)
+        (self.path / ".local/bin" / name).rename(real)
+        if state != "installed":
+            real.unlink()
+        self.file(mise, f"""#!/bin/sh
+at="{self.path}/mise/installs"
+case "${{0##*/}}" in mise*) ;; *) echo "$HOME" >> "{self.path}/shim-ran"; exec "$at/${{0##*/}}/1/bin/${{0##*/}}" "$@";; esac
+if [ {state} = broken ] || [ "$HOME" != "{self.path}" ]; then printf 'mise ERROR Config files are not trusted.\\nmise ERROR Run with --verbose\\n' >&2; exit 1; fi
+case "$1" in
+  bin-paths) for d in "$at"/*/*/bin; do echo "$d"; done;;
+  ls) [ {state} = missing ] && echo '{{"{"node" if name == "npx" else name}": [{{}}]}}' || echo '{{"ruby": [{{}}]}}';;
+esac
+""", 0o755)
+        if not (self.path / shims / name).is_symlink():
+            self.link(f"{shims}/{name}", str(self.path / mise))
+        # Ahead of any real tool, as Omarchy and mise put it.
+        self.env["PATH"] = f"{self.path / shims}:/usr/bin:/bin"
+
     def release(self, source: str, name: str, body: str, about: str = "") -> None:
         """A newer copy of a published skill."""
         repo = self.bait.parent / "github" / source
