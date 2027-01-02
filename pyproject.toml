@@ -10,6 +10,14 @@ test = [
     "pytest-timeout==2.3.1",
     "pytest-xdist==3.8.0",
 ]
+docs = [
+    "zensical==0.1.5",
+    "stridelabs-docs-theme",
+]
+
+# The theme all StrideLabs docs share, straight from its public repo. uv.lock pins the commit.
+[tool.uv.sources]
+stridelabs-docs-theme = { git = "https://github.com/charliek/stridelabs-docs-theme", tag = "v0.2.2" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

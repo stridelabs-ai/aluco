@@ -1,0 +1,76 @@
+# The docs site, at https://stridelabs-ai.github.io/aluco/. `uv run --group docs zensical serve`
+# shows it at http://localhost:7070/aluco/.
+#
+# Pages are short, one topic each, in the words the program uses. Every command was run on a
+# made-up machine, and so was every picture.
+
+[project]
+site_name = "Aluco"
+site_description = "One place for the skills your coding agents use"
+site_author = "Aluco contributors"
+site_url = "https://stridelabs-ai.github.io/aluco/"
+
+repo_name = "stridelabs-ai/aluco"
+repo_url = "https://github.com/stridelabs-ai/aluco"
+edit_uri = "edit/main/docs/"
+
+docs_dir = "docs"
+site_dir = "site-build"
+
+dev_addr = "127.0.0.1:7070"
+
+nav = [
+  { "Home" = "index.md" },
+  { "Getting started" = [
+    { "Install" = "getting-started/install.md" },
+    { "Quick start" = "getting-started/quick-start.md" },
+    { "Trying a test build" = "test-build.md" },
+  ] },
+  { "Guides" = [
+    { "Skills across agents" = "guides/agents.md" },
+    { "Updates and undo" = "guides/updates.md" },
+    { "Skills that come with a CLI" = "guides/cli-skills.md" },
+    { "Other machines" = "guides/machines.md" },
+    { "The window" = "guides/window.md" },
+  ] },
+  { "Reference" = [
+    { "Commands" = "reference/commands.md" },
+    { "Settings and files" = "reference/settings.md" },
+  ] },
+  { "Development" = [
+    { "Build and test" = "development/build.md" },
+    { "Decisions" = "decisions.md" },
+    { "Notes on Blood" = "blood-notes.md" },
+  ] },
+]
+
+# The theme all StrideLabs docs share brings the colors, the typefaces and the owl. The icon says
+# which tool this is.
+[project.theme]
+name = "stridelabs"
+
+[project.theme.icon]
+logo = "material/feather"
+
+[[project.extra.social]]
+icon = "fontawesome/brands/github"
+link = "https://github.com/stridelabs-ai/aluco"
+
+[project.markdown_extensions.admonition]
+[project.markdown_extensions.attr_list]
+[project.markdown_extensions.md_in_html]
+[project.markdown_extensions.tables]
+
+[project.markdown_extensions.toc]
+permalink = true
+
+[project.markdown_extensions.pymdownx.highlight]
+anchor_linenums = true
+line_spans = "__span"
+pygments_lang_class = true
+
+[project.markdown_extensions.pymdownx.inlinehilite]
+[project.markdown_extensions.pymdownx.superfences]
+
+[project.markdown_extensions.pymdownx.tabbed]
+alternate_style = true
