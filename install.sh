@@ -1,14 +1,12 @@
 #!/bin/sh
-# Installs Aluco for you alone, without a password, and updates or removes it.
-#
-#   sh install.sh                  install, or update to the newest release
-#   sh install.sh --command-only   only the aluco command, without the window
-#   sh install.sh --from FILE      install this aluco-*.tar.gz instead of downloading one
-#   sh install.sh --back           go back to the version before this one
-#   sh install.sh --uninstall      remove it. Your skills and settings stay
+# Installs Aluco for you alone, without a password, and updates or removes it. `--help` says how.
 #
 # Each version has its own folder in ~/.local/share/aluco/versions. ~/.local/bin/aluco is a link
 # that moves last, so a download that breaks off leaves the version you had.
+#
+# It also runs straight from the web, as `curl ... | sh`. A shell reads all of a { } before it starts
+# on it, so a script that arrives cut short does nothing.
+{
 set -eu
 
 repo=stridelabs-ai/aluco
@@ -19,6 +17,21 @@ from='' command_only='' action=install
 
 say() { printf '%s\n' "$*"; }
 stop() { printf '%s\n' "$*" >&2; exit 1; }
+usage() {
+  cat <<'END'
+Installs Aluco for you alone, without a password, and updates or removes it.
+
+  sh install.sh                  install, or update to the newest release
+  sh install.sh --command-only   only the aluco command, without the window
+  sh install.sh --from FILE      install this aluco-*.tar.gz instead of downloading one
+  sh install.sh --back           go back to the version before this one
+  sh install.sh --uninstall      remove it. Your skills and settings stay
+
+Straight from the web, options go after `sh -s --`:
+
+  curl -fsSL https://stridelabs-ai.github.io/aluco/install.sh | sh -s -- --command-only
+END
+}
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -26,7 +39,7 @@ while [ $# -gt 0 ]; do
     --from) [ $# -gt 1 ] || stop "--from needs a file"; from=$2; shift ;;
     --back) action=back ;;
     --uninstall) action=uninstall ;;
-    -h|--help) sed -n '2,11s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    -h|--help) usage; exit 0 ;;
     *) stop "install.sh doesn't know $1. Try --help" ;;
   esac
   shift
@@ -204,3 +217,5 @@ case ":$PATH:" in
   *":$bin:"*) if [ -n "$command_only" ]; then say "Try: aluco status"; else say "Try: aluco status, or aluco app for the window"; fi ;;
   *) say "Your shell doesn't look in $bin yet. Add this line to its startup file:"; say "  export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;
 esac
+exit 0
+}
