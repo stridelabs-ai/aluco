@@ -3,6 +3,8 @@
 #   scripts/package/stage.sh VERSION DEST
 # The archive, the .deb and the Arch package all hold this same tree.
 set -euo pipefail
+# Everyone has to be able to read what gets packed, whatever the umask of the shell this runs in.
+umask 022
 version=$1 dest=$2
 cd "$(dirname "$0")/../.."
 # shellcheck source=../setup/pins.env

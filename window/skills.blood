@@ -2,10 +2,17 @@
 namespace aluco_window
 
 /// The skill's name gets whatever room is left, because names that start alike need their ends.
-priv fn grid_shares(mut v: ui.View<Msg>) -> [ui.GridTrack; 8] {
-    let tight = is_narrow(mut v)
-    let c = ui.GridTrack.Fixed(if tight { 74.0 } else { 76.0 })
-    [.Fr(1.0), c, c, c, c, c, .Fixed(if tight { 84.0 } else { 136.0 }), .Fixed(if tight { 96.0 } else { 116.0 })]
+/// Columns go before it does: the installer first, then the words beside the dots.
+priv fn grid_shares(r: Room) -> Vec<ui.GridTrack> {
+    let c = ui.GridTrack.Fixed(match r { .Wide => 76.0, .Tiny => 50.0, _ => 74.0 })
+    let out: Vec<ui.GridTrack> = [.Fr(1.0), c, c, c, c, c]
+    match r {
+        .Wide => { out.push(.Fixed(136.0)); out.push(.Fixed(116.0)) }
+        .Tight => { out.push(.Fixed(84.0)); out.push(.Fixed(104.0)) }
+        .Small => out.push(.Fixed(104.0))
+        .Tiny => {}
+    }
+    out
 }
 
 pub fn skills_page(a: App, mut v: ui.View<Msg>) {
@@ -17,30 +24,44 @@ pub fn skills_page(a: App, mut v: ui.View<Msg>) {
         para(mut v, "wait", if a.machine == "" { "Reading this machine…" } else { "Reading ${a.machine}…" }, 13.0, DIM)
         return
     }
-    v.row("bar", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+    let r = room(mut v)
+    if r.is_small() {
         filters(a, st, mut v)
-        v.spacer("gap", .Fill, .Fixed(1.0))
-        word(mut v, "find-label", "Find", 13.0, ui.FACE_REGULAR, DIM)
-        text_field(mut v, "find", "Skill name", a.find, 200.0) { move text => .Find { text } }
+        find_box(a, mut v)
+    } else {
+        v.row("bar", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            filters(a, st, mut v)
+            v.spacer("gap", .Fill, .Fixed(1.0))
+            find_box(a, mut v)
+        }
     }
     if st.skills.len() == 0 { first_run(mut v); return }
     let frame = framed(mut v)
     let wanted = a.find.trim().lower()
-    let shares = grid_shares(mut v)
-    let tight = is_narrow(mut v)
+    let shares = grid_shares(r)
     v.col("grid", ui.Box { style: frame }) { mut v =>
-        header_row(mut v, ["Skill", "Claude", "Codex", "agy", "Grok", "craze", if tight { "From" } else { "Installed by" }, "Version"], shares)
+        let names: Vec<str> = ["Skill", "Claude", "Codex", "agy", "Grok", "craze"]
+        if r is .Wide { names.push("Installed by") } else if r is .Tight { names.push("From") }
+        if !(r is .Tiny) { names.push("Version") }
+        header_row(mut v, names, shares)
         let any = false
         for k in st.skills {
             if !a.filter.keeps(k) || !k.name.lower().contains(wanted) { continue }
             if any { rule(mut v, "line ${k.name}") }
             any = true
-            skill_line(a, k, shares, tight, mut v)
+            skill_line(a, k, shares, r, mut v)
         }
         if !any { cell_text(mut v, "none", "No skill matches.", ui.FACE_REGULAR, DIM) }
     }
     legend(mut v)
     if a.flips.len() > 0 { pending(a, mut v) }
+}
+
+priv fn find_box(a: App, mut v: ui.View<Msg>) {
+    v.row("finding", ui.Box { w: .Hug, gap: 12.0, align: .Center }) { mut v =>
+        word(mut v, "find-label", "Find", 13.0, ui.FACE_REGULAR, DIM)
+        text_field(mut v, "find", "Skill name", a.find, 200.0) { move text => .Find { text } }
+    }
 }
 
 /// What a machine with no skills shows instead of an empty grid.
@@ -78,13 +99,20 @@ priv fn filters(a: App, st: aluco.Status, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn skill_line(a: App, k: aluco.Skill, shares: [ui.GridTrack; 8], tight: bool, mut v: ui.View<Msg>) {
+priv fn skill_line(a: App, k: aluco.Skill, shares: [ui.GridTrack], r: Room, mut v: ui.View<Msg>) {
     table_row(mut v, k.name, shares) { mut v =>
         let st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(rgb(INK)), hover_color: .Some(rgb(BLUE)), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(12.0, 6.0) })
-        v.button_box("open", k.name, .Fill, .Fixed(32.0), st, .Open { skill: k.name.clone() })
-        for c in k.cells { cell(a, k, c, mut v) }
-        cell_text(mut v, "by", if tight && k.installer is .Npx { "npx" } else { by_word(k) }, ui.FACE_REGULAR, DIM)
-        cell_text(mut v, "version", fresh_short(k), ui.FACE_REGULAR, fresh_color(k.freshness))
+        if r is .Tiny && !(k.freshness is .Current) {
+            // There's no column for this here, so it goes under the name when it says something.
+            v.col("named", ui.Box {}) { mut v =>
+                v.button_box("open", k.name, .Fill, .Fixed(32.0), st, .Open { skill: k.name.clone() })
+                let low = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(rgb(fresh_color(k.freshness))), pad: ui.Insets { left: 12.0, top: 0.0, right: 4.0, bottom: 7.0 } })
+                v.text_box("version", fresh_short(k), .Fill, .Hug, low)
+            }
+        } else { v.button_box("open", k.name, .Fill, .Fixed(32.0), st, .Open { skill: k.name.clone() }) }
+        for c in k.cells { cell(a, k, c, r is .Tiny, mut v) }
+        if !r.is_small() { cell_text(mut v, "by", if r is .Tight && k.installer is .Npx { "npx" } else { by_word(k) }, ui.FACE_REGULAR, DIM) }
+        if !(r is .Tiny) { cell_text(mut v, "version", fresh_short(k), ui.FACE_REGULAR, fresh_color(k.freshness)) }
     }
 }
 
@@ -100,7 +128,8 @@ pub fn start_look(c: aluco.Cell, flipped: Option<bool>) -> (str, u32, bool) {
     }
 }
 
-priv fn cell(a: App, k: aluco.Skill, c: aluco.Cell, mut v: ui.View<Msg>) {
+/// One agent's cell. `bare` leaves the word out where the dot says it.
+priv fn cell(a: App, k: aluco.Skill, c: aluco.Cell, bare: bool, mut v: ui.View<Msg>) {
     let flipped = a.flipped(k.name, c.agent)
     let (label, ink, filled) = start_look(c, flipped)
     let round = v.style(ui.Style { pad: ui.Insets.xy(3.0, 4.0) })
@@ -114,6 +143,7 @@ priv fn cell(a: App, k: aluco.Skill, c: aluco.Cell, mut v: ui.View<Msg>) {
             hover_bg: .Some(if c.switchable { rgb(0x2E2E33) } else { ui.Color.clear() })
         })
         v.row("cell", ui.Box { h: .Fixed(24.0), align: .Center, gap: 6.0, style: st }) { mut v =>
+            if bare && !filled && ink == DIM && label != "Manual" { word(mut v, "word", label, 12.0, ui.FACE_REGULAR, ink); return }
             let empty = (c.start is .Off || c.start is .Missing) && flipped is .None
             let dot = v.style(ui.Style {
                 radius: if ink == AMBER { 1.0 } else { 4.0 }
@@ -122,14 +152,18 @@ priv fn cell(a: App, k: aluco.Skill, c: aluco.Cell, mut v: ui.View<Msg>) {
                 bg: .Some(if filled { rgb(ink) } else { ui.Color.clear() })
             })
             v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: dot })
-            word(mut v, "word", label, 13.0, ui.FACE_REGULAR, ink)
+            if !bare { word(mut v, "word", label, 13.0, ui.FACE_REGULAR, ink) }
         }
         if c.switchable { v.on_click(.Press { skill: k.name.clone(), agent: c.agent.clone() }) }
+        if bare { v.describe_label("$label in ${c.agent}") }
     }
 }
 
 priv fn legend(mut v: ui.View<Msg>) {
-    v.grid("legend", ui.Box { gap: 6.0 }, [ui.GridTrack.Fr(1.0), ui.GridTrack.Fr(1.0)]) { mut v =>
+    let one = ui.GridTrack.Fr(1.0)
+    let bare = room(mut v) is .Tiny
+    let tracks: Vec<ui.GridTrack> = if room(mut v).is_small() { [one] } else { [one, one] }
+    v.grid("legend", ui.Box { gap: 6.0 }, tracks) { mut v =>
         for i in 0..4u64 {
             let (name, ink, text) = match i {
                 0 => ("Auto", INK, "the agent may start it by itself")
@@ -137,7 +171,12 @@ priv fn legend(mut v: ui.View<Msg>) {
                 2 => ("Manual", INK, "only when you type its name")
                 _ => ("None", INK, "not in a folder that agent reads")
             }
-            v.row_ix(i, ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+            v.row_ix(i, ui.Box { w: .Hug, gap: if bare { 6.0 } else { 4.0 }, align: .Center }) { mut v =>
+                if bare && i < 3 {
+                    let c = if i == 2 { DIM } else { ink }
+                    let dot = v.style(ui.Style { radius: if ink == AMBER { 1.0 } else { 4.0 }, border_w: 1.5, border: .Some(rgb(c)), bg: .Some(if i < 2 { rgb(c) } else { ui.Color.clear() }) })
+                    v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: dot })
+                }
                 word(mut v, "name", name, 12.0, ui.FACE_MEDIUM, ink)
                 word(mut v, "text", text, 12.0, ui.FACE_REGULAR, DIM)
             }
@@ -150,7 +189,7 @@ pub fn pending(a: App, mut v: ui.View<Msg>) {
     let st = v.style(ui.Style { radius: 8.0, border_w: 1.0, border: .Some(rgb(EDGE)), bg: .Some(rgb(PANEL)), pad: ui.Insets.xy(14.0, 12.0) })
     v.row("pending", ui.Box { style: st, gap: 8.0, align: .Center }) { mut v =>
         word(mut v, "count", if a.flips.len() == 1 { "1 change ready." } else { "${a.flips.len()} changes ready." }, 13.0, ui.FACE_SEMIBOLD, INK)
-        word(mut v, "note", "Nothing is written yet.", 13.0, ui.FACE_REGULAR, DIM)
+        if !(room(mut v) is .Tiny) { word(mut v, "note", "Nothing is written yet.", 13.0, ui.FACE_REGULAR, DIM) }
         v.spacer("gap", .Fill, .Fixed(1.0))
         button(mut v, "discard", "Discard", .Quiet, .Discard)
         button(mut v, "preview", "Preview changes", .Main, .Look { machine: a.machine.clone(), words: a.flip_words() })

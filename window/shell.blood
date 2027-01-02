@@ -3,25 +3,64 @@ namespace aluco_window
 
 pub fn draw(a: App, mut v: ui.View<Msg>) {
     let back = v.style(ui.Style { bg: .Some(rgb(BACK)) })
-    v.row("window", ui.Box { style: back, h: .Fill }) { mut v =>
-        side(a, mut v)
-        let edge: f32 = if is_narrow(mut v) { 20.0 } else { 28.0 }
-        let pad = v.style(ui.Style { pad: ui.Insets { left: edge, top: 24.0, right: edge, bottom: 28.0 } })
-        v.scroll("page", ui.Box { h: .Fill, gap: 20.0, style: pad }) { mut v =>
-            if a.trouble != "" { trouble_line(a, mut v) }
-            if a.status is .Some(st) { if st.kept && !(a.page is .Machines) && !(a.page is .Review) { kept_line(st, a.now, mut v) } }
-            match a.page {
-                .Skills => skills_page(a, mut v)
-                .Skill => skill_page(a, mut v)
-                .Updates => updates_page(a, mut v)
-                .Problems => problems_page(a, mut v)
-                .Installers => installers_page(a, mut v)
-                .Machines => machines_page(a, mut v)
-                .History => history_page(a, mut v)
-                .Review => review_page(a, mut v)
-            }
+    let small = room(mut v).is_small()
+    if small {
+        v.col("window", ui.Box { style: back, h: .Fill }) { mut v => top(a, mut v); page(a, mut v) }
+    } else {
+        v.row("window", ui.Box { style: back, h: .Fill }) { mut v => side(a, mut v); page(a, mut v) }
+    }
+}
+
+priv fn page(a: App, mut v: ui.View<Msg>) {
+    let edge: f32 = match room(mut v) { .Wide => 28.0, .Tight => 20.0, _ => 16.0 }
+    let pad = v.style(ui.Style { pad: ui.Insets { left: edge, top: if edge > 16.0 { 24.0 } else { 16.0 }, right: edge, bottom: 28.0 } })
+    v.scroll("page", ui.Box { h: .Fill, gap: 20.0, style: pad }) { mut v =>
+        if a.trouble != "" { trouble_line(a, mut v) }
+        if a.status is .Some(st) { if st.kept && !(a.page is .Machines) && !(a.page is .Review) { kept_line(st, a.now, mut v) } }
+        match a.page {
+            .Skills => skills_page(a, mut v)
+            .Skill => skill_page(a, mut v)
+            .Updates => updates_page(a, mut v)
+            .Problems => problems_page(a, mut v)
+            .Installers => installers_page(a, mut v)
+            .Machines => machines_page(a, mut v)
+            .History => history_page(a, mut v)
+            .Review => review_page(a, mut v)
         }
     }
+}
+
+priv fn shown_machine(a: App) -> str { if a.machine != "" { a.machine.clone() } else if a.sandbox != "" { "Test machine" } else { "This machine" } }
+
+/// The pages in a strip along the top, where a list at the side would take half the window.
+priv fn top(a: App, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { pad: ui.Insets.xy(12.0, 8.0) })
+    v.col("side", ui.Box { style: st, gap: 4.0 }) { mut v =>
+        let inset = v.style(ui.Style { pad: ui.Insets.xy(10.0, 2.0) })
+        v.row("showing", ui.Box { gap: 10.0, align: .Center, style: inset }) { mut v =>
+            word(mut v, "name", shown_machine(a), 13.0, ui.FACE_SEMIBOLD, INK)
+            if a.machine != "" { small_button(mut v, "home", "Back to this machine", .Plain, .Switch { machine: "" }) }
+            if a.sandbox != "" { para(mut v, "sandbox", a.sandbox, 11.0, AMBER) }
+        }
+        let one = ui.GridTrack.Fr(1.0)
+        let tracks: Vec<ui.GridTrack> = if room(mut v) is .Tiny { [one, one, one] } else { [one, one, one, one, one, one] }
+        v.grid("pages", ui.Box { gap: 2.0 }, tracks) { mut v => places(a, mut v) }
+    }
+    let line = v.style(ui.Style { bg: .Some(rgb(LINE)) })
+    v.rect("side-line", ui.Box { style: line, h: .Fixed(1.0) })
+}
+
+priv fn places(a: App, mut v: ui.View<Msg>) {
+    let (skills, updates, problems) = match a.status {
+        .Some(st) => ("${st.skills.len()}", "${behind(st)}", "${open_problems(st)}")
+        .None => ("", "", "")
+    }
+    place(mut v, "Skills", skills, a.page is .Skills || a.page is .Skill, .Skills)
+    place(mut v, "Updates", updates, a.page is .Updates, .Updates)
+    place(mut v, "Problems", problems, a.page is .Problems, .Problems)
+    place(mut v, "Installers", "", a.page is .Installers, .Installers)
+    place(mut v, "Machines", if a.machines_read { "${a.machines.len()}" } else { "" }, a.page is .Machines, .Machines)
+    place(mut v, "History", "", a.page is .History, .History)
 }
 
 priv fn trouble_line(a: App, mut v: ui.View<Msg>) {
@@ -43,26 +82,15 @@ priv fn kept_line(st: aluco.Status, now: i64, mut v: ui.View<Msg>) {
 
 priv fn side(a: App, mut v: ui.View<Msg>) {
     let st = v.style(ui.Style { pad: ui.Insets.xy(12.0, 20.0) })
-    v.col("side", ui.Box { w: .Fixed(if is_narrow(mut v) { 180.0 } else { 208.0 }), h: .Fill, gap: 24.0, style: st }) { mut v =>
+    v.col("side", ui.Box { w: .Fixed(if room(mut v) is .Tight { 180.0 } else { 208.0 }), h: .Fill, gap: 24.0, style: st }) { mut v =>
         let inset = v.style(ui.Style { pad: ui.Insets.xy(10.0, 0.0) })
         v.col("showing", ui.Box { gap: 2.0, style: inset }) { mut v =>
             word(mut v, "label", "Showing", 12.0, ui.FACE_REGULAR, DIM)
-            word(mut v, "name", if a.machine != "" { a.machine.clone() } else if a.sandbox != "" { "Test machine" } else { "This machine" }, 14.0, ui.FACE_SEMIBOLD, INK)
+            word(mut v, "name", shown_machine(a), 14.0, ui.FACE_SEMIBOLD, INK)
             if a.machine != "" { small_button(mut v, "home", "Back to this machine", .Plain, .Switch { machine: "" }) }
             if a.sandbox != "" { para(mut v, "sandbox", a.sandbox, 11.0, AMBER) }
         }
-        v.col("pages", ui.Box { gap: 2.0 }) { mut v =>
-            let (skills, updates, problems) = match a.status {
-                .Some(st) => ("${st.skills.len()}", "${behind(st)}", "${open_problems(st)}")
-                .None => ("", "", "")
-            }
-            place(mut v, "Skills", skills, a.page is .Skills || a.page is .Skill, .Skills)
-            place(mut v, "Updates", updates, a.page is .Updates, .Updates)
-            place(mut v, "Problems", problems, a.page is .Problems, .Problems)
-            place(mut v, "Installers", "", a.page is .Installers, .Installers)
-            place(mut v, "Machines", if a.machines_read { "${a.machines.len()}" } else { "" }, a.page is .Machines, .Machines)
-            place(mut v, "History", "", a.page is .History, .History)
-        }
+        v.col("pages", ui.Box { gap: 2.0 }) { mut v => places(a, mut v) }
         if a.status is .Some(st) {
             v.col("agents", ui.Box { gap: 8.0, style: inset }) { mut v =>
                 word(mut v, "title", if a.machine == "" { "Agents on this machine" } else { "Agents there" }, 12.0, ui.FACE_MEDIUM, INK)
@@ -91,7 +119,7 @@ priv fn place(mut v: ui.View<Msg>, name: str, count: str, here: bool, page: Page
     })
     v.row(name, ui.Box { h: .Fixed(34.0), align: .Center, style: st }) { mut v =>
         word(mut v, "name", name, 13.0, ui.FACE_MEDIUM, if here { INK } else { DIM })
-        v.spacer("gap", .Fill, .Fixed(1.0))
+        if room(mut v).is_small() { v.spacer("gap", .Fixed(6.0), .Fixed(1.0)) } else { v.spacer("gap", .Fill, .Fixed(1.0)) }
         word(mut v, "count", count, 12.0, ui.FACE_REGULAR, DIM)
     }
     v.on_click(.Go { page })

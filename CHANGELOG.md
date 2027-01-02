@@ -26,3 +26,6 @@
 - Says the same as `skill status` in craze, parcel, prox, strix and roostctl. Updating a CLI's skill
   keeps a Claude link you removed removed, and replaces a copy with files of your own in it, which
   are saved first. A build from source that keeps its version number shows as an update.
+- Works in a narrow window, down to about 420 points: the page list moves to the top, tables stack, and
+  skills always keep their names.
+- The setup script for the graphics library works in a shell that lets nobody else read new files.

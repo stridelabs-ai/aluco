@@ -19,6 +19,22 @@ password.
 
 The command and the window do the same things. `aluco --help` lists them.
 
+## Build it yourself
+
+On Ubuntu 24.04, Pop!_OS 24.04 or Arch:
+
+```sh
+scripts/setup/linux-packages.sh window   # asks for your password. On Arch it updates the system too
+scripts/setup/wgpu.sh                    # the graphics library, in /usr/local. Asks too
+make setup                               # the Blood compiler, in this folder
+make build build/aluco-window
+build/aluco app
+```
+
+**A build of your own can make changes from the start.** It shows each one and asks first, as a
+release does. Only a [test build](docs/test-build.md) starts out just reading. For the same from
+yours, run `build/aluco allow-changes --stop`.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

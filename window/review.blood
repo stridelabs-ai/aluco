@@ -20,9 +20,8 @@ pub fn review_page(a: App, mut v: ui.View<Msg>) {
     }
     if pre.read_only && !pre.empty {
         let st = card(mut v)
-        v.row("reads", ui.Box { style: st, gap: 24.0, align: .Center, justify: .SpaceBetween }) { mut v =>
-            v.col("words", ui.Box { max_w: 640.0 }) { mut v => section(mut v, "title", "Aluco only reads$here for now", "A test build starts out this way, so you can look around first. Allowing changes still shows you each one before it's made.") }
-            button(mut v, "allow", if a.is_busy(.Allow) { "Allowing…" } else { "Allow changes" }, .Main, .Allow)
+        let stack = room(mut v) is .Tiny
+        v.col("reads", ui.Box { style: st }) { mut v => beside(mut v, "row", stack, { mut v => section(mut v, "title", "Aluco only reads$here for now", "A test build starts out this way, so you can look around first. Allowing changes still shows you each one before it's made.") }, { mut v => button(mut v, "allow", if a.is_busy(.Allow) { "Allowing…" } else { "Allow changes" }, .Main, .Allow) })
         }
     }
     for i in 0..pre.edits.len() {
@@ -49,21 +48,24 @@ pub fn review_page(a: App, mut v: ui.View<Msg>) {
 /// One skill that would be added, updated or put back, with the text that agents would read.
 priv fn reading(a: App, k: aluco.Reading, mut v: ui.View<Msg>) {
     let st = card(mut v)
+    let small = room(mut v).is_small()
     v.col("skill ${k.skill}", ui.Box { style: st, gap: 10.0 }) { mut v =>
         v.row("top", ui.Box { gap: 12.0, align: .Center }) { mut v =>
             word(mut v, "name", k.skill, 14.0, ui.FACE_SEMIBOLD, INK)
             word(mut v, "summary", k.summary, 13.0, ui.FACE_REGULAR, DIM)
             v.spacer("gap", .Fill, .Fixed(1.0))
-            if k.runs != "" { word(mut v, "runs", k.runs, 12.0, ui.FACE_MONO, DIM) }
+            if k.runs != "" && !small { word(mut v, "runs", k.runs, 12.0, ui.FACE_MONO, DIM) }
         }
+        if k.runs != "" && small { mono(mut v, "runs", k.runs, DIM) }
         if k.third_party { para(mut v, "third", "Third-party. This text tells your agents what to do, so read it first.", 13.0, AMBER) }
         if k.warning != "" { para(mut v, "warning", "${k.warning}.", 13.0, AMBER) }
         if k.files.len() == 0 { para(mut v, "same", "No file changes, only the version in its marker.", 13.0, DIM) }
         for f in k.files {
             let key = "${k.skill}/${f.path}"
             let open = a.shown_lines.contains(key)
+            if small { mono(mut v, "path ${f.path}", f.path, INK) }
             v.row("file ${f.path}", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-                word(mut v, "path", f.path, 12.0, ui.FACE_MONO, INK)
+                if !small { word(mut v, "path", f.path, 12.0, ui.FACE_MONO, INK) }
                 if f.added > 0 { word(mut v, "added", "${f.added} added", 12.0, ui.FACE_REGULAR, GREEN) }
                 if f.removed > 0 { word(mut v, "removed", "${f.removed} removed", 12.0, ui.FACE_REGULAR, RED) }
                 v.spacer("gap", .Fill, .Fixed(1.0))
@@ -99,14 +101,20 @@ priv fn result(a: App, r: Review, c: aluco.Change, here: str, mut v: ui.View<Msg
     }
     let frame = framed(mut v)
     v.col("results", ui.Box { style: frame }) { mut v =>
-        header_row(mut v, ["What", "Result", "", ""], RESULT_SHARES)
+        let tiny = room(mut v) is .Tiny
+        let shares: Vec<ui.GridTrack> = if tiny { [.Fr(1.0), .Fixed(70.0), .Fixed(76.0)] } else { RESULT_SHARES.to_vec() }
+        let names: Vec<str> = if tiny { ["What", "Result", ""] } else { ["What", "Result", "", ""] }
+        header_row(mut v, names, shares)
         for i in 0..n {
             let x = c.results[i]
             if i > 0 { rule(mut v, "line $i") }
-            table_row(mut v, "$i ${x.what}", RESULT_SHARES) { mut v =>
-                cell_text(mut v, "what", x.what, ui.FACE_MEDIUM, INK)
+            table_row(mut v, "$i ${x.what}", shares) { mut v =>
+                v.col("named", ui.Box {}) { mut v =>
+                    cell_text(mut v, "what", x.what, ui.FACE_MEDIUM, INK)
+                    if tiny && x.detail != "" { small(mut v, "detail", x.detail) }
+                }
                 cell_text(mut v, "ended", if x.ended is .Done { "Done" } else { "Failed" }, ui.FACE_REGULAR, if x.ended is .Done { GREEN } else { RED })
-                cell_text(mut v, "detail", x.detail, ui.FACE_REGULAR, DIM)
+                if !tiny { cell_text(mut v, "detail", x.detail, ui.FACE_REGULAR, DIM) }
                 let room = v.style(ui.Style { pad: ui.Insets.xy(10.0, 4.0) })
                 v.row("undo", ui.Box { justify: .End, style: room }) { mut v =>
                     let own = false

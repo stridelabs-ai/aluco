@@ -17,10 +17,13 @@ pub fn skill_page(a: App, mut v: ui.View<Msg>) {
     section(mut v, "agents-title", "In each agent", "Off is written to the agent's own settings. The skill's files stay where they are.")
     let frame = framed(mut v)
     v.col("agents", ui.Box { style: frame }) { mut v =>
-        header_row(mut v, ["Agent", "Switch", "Starts", "Read from", "Off is saved in"], AGENT_SHARES)
+        let tiny = room(mut v) is .Tiny
+        let shares: Vec<ui.GridTrack> = if tiny { [.Fixed(70.0), .Fixed(118.0), .Fr(1.0)] } else { AGENT_SHARES.to_vec() }
+        let names: Vec<str> = if tiny { ["Agent", "Switch", "Starts"] } else { ["Agent", "Switch", "Starts", "Read from", "Off is saved in"] }
+        header_row(mut v, names, shares)
         for i in 0..st.agents.len() {
             if i > 0 { rule(mut v, "line $i") }
-            agent_line(a, st.agents[i], k.cells[i], k, mut v)
+            agent_line(a, st.agents[i], k.cells[i], k, shares, tiny, mut v)
         }
     }
     if a.flips.len() > 0 { pending(a, mut v) }
@@ -68,8 +71,8 @@ priv fn fact(mut v: ui.View<Msg>, name: str, value: str, ink: u32, path: bool) {
     }
 }
 
-priv fn agent_line(a: App, g: aluco.AgentInfo, c: aluco.Cell, k: aluco.Skill, mut v: ui.View<Msg>) {
-    table_row(mut v, g.id, AGENT_SHARES) { mut v =>
+priv fn agent_line(a: App, g: aluco.AgentInfo, c: aluco.Cell, k: aluco.Skill, shares: [ui.GridTrack], tiny: bool, mut v: ui.View<Msg>) {
+    table_row(mut v, g.id, shares) { mut v =>
         cell_text(mut v, "name", g.label, ui.FACE_MEDIUM, INK)
         let pad = v.style(ui.Style { pad: ui.Insets.xy(12.0, 5.0) })
         v.col("switch", ui.Box { style: pad }) { mut v => if c.switchable { switch(a, k, c, mut v) } }
@@ -79,9 +82,20 @@ priv fn agent_line(a: App, g: aluco.AgentInfo, c: aluco.Cell, k: aluco.Skill, mu
             .Off => "Off"
             .Missing => "Not in a folder it reads"
         }
-        cell_text(mut v, "starts", starts, ui.FACE_REGULAR, if c.ignores_manual || c.twice { AMBER } else { INK })
-        cell_text(mut v, "from", if c.read_from == "" { "" } else if c.linked { "A link in ${c.read_from}" } else { c.read_from.clone() }, ui.FACE_REGULAR, DIM)
-        cell_text(mut v, "saved", if c.note != "" { c.note.clone() } else if c.switchable { g.settings.clone() } else { "" }, ui.FACE_REGULAR, DIM)
+        let ink = if c.ignores_manual || c.twice { AMBER } else { INK }
+        let from = if c.read_from == "" { "" } else if c.linked { "A link in ${c.read_from}" } else { c.read_from.clone() }
+        let saved = if c.note != "" { c.note.clone() } else if c.switchable { g.settings.clone() } else { "" }
+        if tiny {
+            v.col("told", ui.Box {}) { mut v =>
+                cell_text(mut v, "starts", starts, ui.FACE_REGULAR, ink)
+                if from != "" { small(mut v, "from", from) }
+                if c.note != "" { small(mut v, "saved", saved) }
+            }
+        } else {
+            cell_text(mut v, "starts", starts, ui.FACE_REGULAR, ink)
+            cell_text(mut v, "from", from, ui.FACE_REGULAR, DIM)
+            cell_text(mut v, "saved", saved, ui.FACE_REGULAR, DIM)
+        }
     }
 }
 

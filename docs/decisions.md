@@ -20,6 +20,8 @@ Choices made while building the first version, why, and how to go back on each.
 | **Undo puts saved copies back**, and keeps any edit you made to a settings file since | It works the same for every installer. Copies stay 30 days in `~/.local/state/aluco/changes` | `KEEP_DAYS` in `core/history.blood` |
 | **An edited skill is never updated unless you tick it** | Your edits would be replaced, though a copy is saved | `starts_ticked` in `window/updates.blood` |
 | **A test build starts out only reading** | It's for trying on a real machine, where looking should be safe. `aluco allow-changes` lifts it | `Config.only_reads` |
+| **A build from source asks before each change, but doesn't start out only reading** | Whoever builds it is past looking, and a build that suddenly stopped making changes would be a surprise. The README says so | Give source builds a version with `-test` in it |
+| **In a narrow window, the page list moves to the top** and columns go before names do | A tiling desktop gives half a laptop screen, about 730 points. A list at the side took a quarter of that | `room` in `window/look.blood` has the widths |
 | **The window packs its own typeface and graphics library**, and uses the system's for everything else | Those two differ most between systems. The others come with any desktop | `scripts/package/stage.sh` |
 | **Every release file holds the same tree**, built on Ubuntu 24.04 for plain x86-64 | One thing to test, and it runs on older chips and on any system as new | `BLOOD_CPU` in `scripts/package/stage.sh` |
 | **`install.sh` keeps each version in its own folder** and moves one link last | An update that breaks off changes nothing, and going back takes a second | `install.sh` |
