@@ -136,6 +136,20 @@ pub fn Config.is_mine(c: aluco.Config, source: str) -> bool {
     c.mine.any { x => same_owner(x, owner) }
 }
 
+/// Whether a CLI is released by an owner you called yours. One from nobody knows where isn't.
+pub fn Config.is_my_cli(c: aluco.Config, cli: str) -> bool { match c.repo_of(cli) { .Some(repo) => c.is_mine(repo), .None => false } }
+
+/// What to do about a CLI that Aluco doesn't know, with the lines to paste. At the end of the file
+/// they can't take in a setting that's about something else.
+pub fn unknown_cli(p: aluco.Place, cli: str) -> str {
+    let plain = cli != ""
+    for i in 0..cli.len() {
+        let c = cli.byte(i)
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') { plain = false }
+    }
+    "Aluco doesn't know where $cli is released. Put this at the end of ${p.short(config_path(p))}, with its GitHub repo:\n\n[cli.${if plain { cli.clone() } else { toml.format_toml_string(cli) }}]\nrepo = \"OWNER/REPO\"\n"
+}
+
 /// GitHub doesn't tell capitals apart in a name.
 priv fn same_owner(a: str, b: str) -> bool { a.lower() == b.lower() }
 

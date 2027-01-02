@@ -43,9 +43,9 @@ aluco updates
 ```text
 Ready to update
 
-frontend-design  anthropics/skills has a newer copy (third-party, so read it first)  npx skills update -g frontend-design
-prox             Written by 0.5.0, and prox is now 0.5.1                             prox skill install
-review           your-name/skills has a newer copy                                   npx skills update -g review
+frontend-design  anthropics/skills has a newer copy (third-party, so read it first)       npx skills update -g frontend-design
+prox             Written by 0.5.0, and prox is now 0.5.1 (third-party, so read it first)  prox skill install
+review           your-name/skills has a newer copy                                        npx skills update -g review
 
 Left alone
 
@@ -56,7 +56,7 @@ old-notes  No marker and no npx record, so nothing says where it came from
 
 This looks things up and changes nothing. [Updates and undo](../guides/updates.md) has the rest.
 
-Skills count as third-party until you say whose are yours. Give your GitHub name, and any
+Skills count as third-party until you say whose are yours, the ones a CLI brings too. Give your GitHub name, and any
 organization you publish skills from:
 
 ```sh

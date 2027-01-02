@@ -36,7 +36,7 @@ aluco update --all     # everything the last check found behind
 ```text
 Update 3 skills
 
-prox: 0.5.0 to 0.5.1
+prox: 0.5.0 to 0.5.1 (third-party, so read it first)
   Runs: prox skill install
   SKILL.md: 1 added, 1 removed
 

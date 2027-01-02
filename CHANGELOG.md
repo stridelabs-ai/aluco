@@ -52,3 +52,5 @@
   took an edit to the settings file.
 - When a machine can't be read, the window says so on every page and offers to try again. It used to
   keep saying that it was reading.
+- A skill that a CLI brings counts as third-party too, unless the owner of the CLI's repo is on your
+  `aluco mine` list. For a CLI that Aluco doesn't know, it prints the lines to add to your settings.

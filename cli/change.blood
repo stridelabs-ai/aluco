@@ -187,7 +187,7 @@ pub fn preview_text(pre: aluco.Preview) -> str {
     if pre.moves.len() > 0 { out.push("\n") }
     for m in pre.moves { out.push("$m.\n") }
     if pre.left_out.len() > 0 { out.push("\nLeft out\n") }
-    for l in pre.left_out { out.push("  ${l.what}: ${l.why}\n") }
+    for l in pre.left_out { out.push("  ${l.what}: ${l.why.trim_end().replace("\n", "\n    ")}\n") }
     if pre.notes.len() > 0 { out.push("\n") }
     for n in pre.notes { out.push("$n\n") }
     out

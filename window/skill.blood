@@ -39,7 +39,7 @@ pub fn skill_page(a: App, mut v: ui.View<Msg>) {
 priv fn facts(k: aluco.Skill, mut v: ui.View<Msg>) {
     let st = v.style(ui.Style { radius: 8.0, border_w: 1.0, border: .Some(rgb(LINE)), pad: ui.Insets.xy(16.0, 14.0) })
     let source = match k.installer {
-        .Cli => "The ${k.source} command"
+        .Cli => "The ${k.source} command${if k.third_party { ", third-party" } else { "" }}"
         .Npx => if k.freshness is .Local { k.source.clone() } else { "${k.source} on GitHub${if k.third_party { ", third-party" } else { "" }}" }
         .Omarchy => "Omarchy"
         .Plugin => "The ${k.source} plugin"

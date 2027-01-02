@@ -21,7 +21,7 @@ ssh = "build-box"
 
 | Setting | What it does | Changed by |
 | --- | --- | --- |
-| `mine` | Skills from these GitHub owners don't count as third-party | `aluco mine` |
+| `mine` | Skills from these GitHub owners, and from CLIs they release, don't count as third-party | `aluco mine` |
 | `ignore` | Hides problems, by the ID that `aluco problems` prints | `aluco ignore` |
 | `differs` | Differences between machines that don't count, as `MACHINE/SKILL` | `aluco compare --keep` |
 | `read_only` | Aluco shows changes and makes none. Without it, a test build only reads and other builds don't | `aluco allow-changes` |
