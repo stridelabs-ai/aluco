@@ -30,3 +30,4 @@ Choices made while building the first version, why, and how to go back on each.
 | **A tag that's a date isn't a release of a CLI with plain versions** | parcel tags its server by date in the same repo | `newest_tag` in `core/check.blood` |
 | **The far side says when its answer starts** | A shell there can print a greeting first, and that isn't part of the answer | `ANSWER` in `core/remote.blood` |
 | **A change that was stopped part way is undone by you, not by Aluco** | Half of it may be what you wanted. Its copies were saved before it began | `core/cutoff.blood` |
+| **The window reads again after each change it makes**, and doesn't watch files yet | It's enough for what's done in the window. Everything that learns of a change sends `Changed`, which reads only what's on show and never twice at once | To watch files, send the same `Changed` from the main loop in `window/main.blood` |

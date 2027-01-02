@@ -231,6 +231,31 @@ def test_adding_to_an_empty_machine(home):
         w.see("Skills 2")
 
 
+def test_leaving_a_finished_change_by_the_page_list(home):
+    """Every page has the new skill, with no need to press Close first."""
+    home.agents()
+    home.cli("prox", "0.6.0")
+    home.skill("seed")
+    with Window(home) as w:
+        w.click("Installers")
+        w.click("Add its skills", within="prox")
+        w.click("Go ahead")
+        w.see("Done")
+        w.see("Skills 2")
+        w.click("Installers")
+        w.see("prox")
+        assert not w.find("Add its skills", within="prox")
+        w.click("Skills 2")
+        w.see("Installed by")
+        press_cell(w, "prox", "Codex")
+        w.click("Preview changes")
+        w.click("Go ahead")
+        w.see("Done")
+        w.click("Skills 2")
+        w.wait_for(lambda: w.find("prox") and w.line("prox")[2] == "Off", "the grid to catch up")
+        assert not w.find("1 change ready.")
+
+
 def test_one_skills_page(busy):
     with Window(busy) as w:
         w.click("gauntlet")
