@@ -53,6 +53,6 @@ overrides:
       - git
 
 contents:
-  - src: ./build/package-root
+  # Not `type: tree`: nfpm 2.46.3 then gives each folder a mode that pacman warns about.
+  - src: ./build/package-root/**/*
     dst: /usr
-    type: tree
