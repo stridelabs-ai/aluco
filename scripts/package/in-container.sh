@@ -64,7 +64,9 @@ me "aluco self-update --back"
 
 echo "== remove"
 me "aluco uninstall --yes"
-left=$(find $h/.local $h/.config -not -type d -not -path '*/.local/state/*' -not -path '*/.config/aluco/*' -not -path '*/.cache/*' | sort)
+# Only a test build has settings by now, from allow-changes. A release has no ~/.config yet.
+places=($h/.local); [ ! -d $h/.config ] || places+=($h/.config)
+left=$(find "${places[@]}" -not -type d -not -path '*/.local/state/*' -not -path '*/.config/aluco/*' -not -path '*/.cache/*' | sort)
 [ -z "$left" ] || fail "left behind: $left"
 [ -f $h/.agents/skills/deploy/SKILL.md ] || fail "a skill went with it"
 echo "ok: $(. /etc/os-release; echo "$PRETTY_NAME")"
