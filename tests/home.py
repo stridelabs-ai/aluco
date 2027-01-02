@@ -63,6 +63,8 @@ class Home:
     path: Path
     bait: Path
     env: dict[str, str] = field(default_factory=dict)
+    # What `umask` the program runs with. Some shells use 0o077, where new files are yours alone.
+    umask: int = -1
 
     # -- the machine ---------------------------------------------------------------------------
 
@@ -234,6 +236,7 @@ esac
             capture_output=True,
             text=True,
             timeout=50,
+            umask=self.umask,
         )
         assert r.returncode == code, f"aluco {' '.join(args)} left with {r.returncode}\n{r.stdout}\n{r.stderr}"
         return Done(r.returncode, r.stdout, r.stderr)
