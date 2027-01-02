@@ -20,10 +20,7 @@ pub fn skills_page(a: App, mut v: ui.View<Msg>) {
         button(mut v, "add", "Add skills", .Quiet, .Go { page: .Installers })
         button(mut v, "check", if a.is_busy(.Check) { "Checking…" } else { "Check for updates" }, .Plain, .Check)
     }
-    let .Some(st) = a.status else {
-        para(mut v, "wait", if a.machine == "" { "Reading this machine…" } else { "Reading ${a.machine}…" }, 13.0, DIM)
-        return
-    }
+    let .Some(st) = a.status else { no_facts(a, mut v); return }
     let r = room(mut v)
     if r.is_small() {
         filters(a, st, mut v)

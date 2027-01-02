@@ -6,7 +6,7 @@ priv const NPX_SHARES: [ui.GridTrack; 3] = [.Fr { n: 2.6 }, .Fr { n: 0.8 }, .Fr 
 
 pub fn installers_page(a: App, mut v: ui.View<Msg>) {
     heading(mut v, "Installers", "Each skill is updated by whatever installed it. This page shows who that is, and adds more.") { mut v => let _ = v.scope_id() }
-    let .Some(st) = a.status else { return }
+    let .Some(st) = a.status else { no_facts(a, mut v); return }
     section(mut v, "clis-title", "Your CLIs", "Found by the marker file that each CLI leaves in the skills it installs.")
     let frame = framed(mut v)
     v.col("clis", ui.Box { style: frame }) { mut v =>

@@ -70,6 +70,15 @@ priv fn far(p: aluco.Place, peer: aluco.Peer, a: Args) needs { std.sys.Fs, std.s
             let _ = far_answer(p, peer, args, 25)?
             say_done(json, if undo { "$id is shown again" } else { "$id is hidden on ${peer.name}" })
         }
+        .Mine { words } => {
+            let owners = owners_in(words)?
+            let args: Vec<str> = ["--json", "mine"]
+            for w in words { args.push(w.clone()) }
+            let text = far_answer(p, peer, args, 25)?
+            if owners.len() > 0 { say_done(json, mine_done(words[0] == "add", owners, peer.name)); return }
+            let all = std.json.decode<Vec<str>>(text) catch { std.json.Bad { .. } => fail Stop { message: "${peer.name} gave an answer this aluco can't read" } }
+            say(if json { "${std.json.encode(all)}\n" } else { mine_text(all) })
+        }
         _ => fail Stop { message: "That runs on this machine only, so leave out --machine", code: 2 }
     }
 }

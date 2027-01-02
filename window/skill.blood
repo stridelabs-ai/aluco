@@ -4,7 +4,7 @@ namespace aluco_window
 priv const AGENT_SHARES: [ui.GridTrack; 5] = [.Fixed { pt: 76.0 }, .Fixed { pt: 124.0 }, .Fr { n: 1.5 }, .Fr { n: 1.9 }, .Fr { n: 2.1 }]
 
 pub fn skill_page(a: App, mut v: ui.View<Msg>) {
-    let .Some(st) = a.status else { return }
+    let .Some(st) = a.status else { no_facts(a, mut v); return }
     small_button(mut v, "back", "Back to all skills", .Quiet, .Go { page: .Skills })
     let found: Option<u64> = .None
     for i in 0..st.skills.len() { if st.skills[i].name == a.skill { found = .Some(i) } }

@@ -21,15 +21,16 @@ ssh = "build-box"
 
 | Setting | What it does | Changed by |
 | --- | --- | --- |
-| `mine` | Skills from these GitHub owners don't count as third-party | You |
+| `mine` | Skills from these GitHub owners don't count as third-party | `aluco mine` |
 | `ignore` | Hides problems, by the ID that `aluco problems` prints | `aluco ignore` |
 | `differs` | Differences between machines that don't count, as `MACHINE/SKILL` | `aluco compare --keep` |
 | `read_only` | Aluco shows changes and makes none. Without it, a test build only reads and other builds don't | `aluco allow-changes` |
 | `[cli.NAME]` `repo` | The GitHub repo a CLI is released from, for [one Aluco doesn't know](../guides/cli-skills.md#add-a-clis-skills) | You |
 | `[[machine]]` `name`, `ssh` | Another machine, and what `ssh` calls it | `aluco machines` |
 
-Put `mine`, `ignore`, `differs` and `read_only` above the first line in square brackets. TOML counts
-anything below one as part of it.
+When you edit the file by hand, put `mine`, `ignore`, `differs` and `read_only` above the first line in
+square brackets. TOML counts anything below one as part of it, and Aluco stops and says so. The
+commands put each line in the right place.
 
 ## What Aluco writes
 

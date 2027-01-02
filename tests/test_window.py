@@ -256,6 +256,25 @@ def test_leaving_a_finished_change_by_the_page_list(home):
         assert not w.find("1 change ready.")
 
 
+def test_a_machine_that_cannot_be_read_can_be_tried_again(busy):
+    good = busy.read(".config/aluco/config.toml")
+    busy.file(".config/aluco/config.toml", "[[machine]]\nname = 'x'\nmine = ['a']\n")
+    with Window(busy) as w:
+        w.see("This machine couldn't be read.")
+        assert not w.find("Reading this machine…")
+        assert "Move it to the top of the file" in w.words()
+        w.click("Dismiss")
+        for page in ("Updates", "Problems", "Installers", "Skills"):
+            w.click(page)
+            w.see("This machine couldn't be read.")
+        w.click("Try again")
+        w.see("Dismiss")
+        busy.file(".config/aluco/config.toml", good)
+        w.click("Try again")
+        w.see("gauntlet")
+        assert not w.find("This machine couldn't be read.") and not w.find("Dismiss")
+
+
 def test_one_skills_page(busy):
     with Window(busy) as w:
         w.click("gauntlet")

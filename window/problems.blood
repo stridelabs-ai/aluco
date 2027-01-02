@@ -5,7 +5,7 @@ pub fn problems_page(a: App, mut v: ui.View<Msg>) {
     heading(mut v, "Problems", "Skills that behave differently from one agent to the next, or can't work.") { mut v =>
         button(mut v, "again", if a.is_busy(.Status) { "Reading…" } else { "Check again" }, .Plain, .Reload)
     }
-    let .Some(st) = a.status else { return }
+    let .Some(st) = a.status else { no_facts(a, mut v); return }
     let shown: u64 = 0
     for p in st.problems { if !p.ignored { shown += 1; problem_card(a, p, mut v) } }
     let hidden = st.problems.len() - shown
